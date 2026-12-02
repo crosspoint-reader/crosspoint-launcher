@@ -27,7 +27,7 @@ import com.crosspoint.launcher.reader.EpubPosition.HtmlElement
  * font-variant small-caps, text-indent, margins/padding, borders, light background shading, display:none,
  * list-style-type:none and drop caps (initial-letter / float:left). Text is never edited, so sync offsets hold.
  */
-class ReaderCss private constructor(private val rules: List<Rule>) {
+class ReaderCss private constructor(private val rules: List<Rule>, private val fonts: PublisherFonts?) {
     private class Compound(val tag: String?, val id: String?, val classes: List<String>)
     private class Rule(val compounds: List<Compound>, val childOf: List<Boolean>, val firstLetter: Boolean,
                        val specificity: Int, val order: Int, val declarations: Map<String, String>)
@@ -43,6 +43,7 @@ class ReaderCss private constructor(private val rules: List<Rule>) {
      */
     fun apply(content: Spannable, elements: List<HtmlElement>, page: Page): Applied {
         val styles = elements.indices.map { resolve(elements, it, firstLetter = false) }
+        fonts?.apply(content, elements, styles)
         val size = FloatArray(elements.size) // absolute font scale per element (1 = reader body size)
         val alignments = HashMap<Int, Layout.Alignment>()
         val hanging = HashMap<Int, Int>()
@@ -268,28 +269,35 @@ class ReaderCss private constructor(private val rules: List<Rule>) {
     }
 
     companion object {
-        private val cache = object : LinkedHashMap<String, List<Rule>>(16, 0.75f, true) {
-            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<Rule>>?) = size > 24
+        private class Sheet(val rules: List<Rule>, val faces: List<PublisherFonts.Face>)
+        private val cache = object : LinkedHashMap<String, Sheet>(16, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Sheet>?) = size > 24
         }
 
         /** The chapter's linked stylesheets and <style> blocks, in document order. */
-        fun forChapter(book: EpubBook, chapter: Int, html: String): ReaderCss {
+        fun forChapter(book: EpubBook, chapter: Int, html: String, fontMode: Int): ReaderCss {
             val head = html.substringBefore("<body", html)
             val sheets = Regex("<link\\b[^>]*>|<style\\b[^>]*>([\\s\\S]*?)</style>", RegexOption.IGNORE_CASE).findAll(head).mapNotNull { tag ->
                 if (tag.value.startsWith("<style", true)) return@mapNotNull "inline:${tag.groupValues[1].hashCode()}" to tag.groupValues[1]
                 val rel = attribute(tag.value, "rel")
                 val href = attribute(tag.value, "href")
                 if (!rel.contains("stylesheet", true) || href.isEmpty()) return@mapNotNull null
-                "${book.file.path}:${EpubBook.resolve(book.chapters[chapter], href)}" to href
+                val path = runCatching { EpubBook.resolve(book.chapters[chapter], href) }.getOrNull() ?: return@mapNotNull null
+                "${book.file.path}:${book.file.lastModified()}:$path" to href
             }.toList()
             var order = 0
+            val faces = ArrayList<PublisherFonts.Face>()
             val rules = sheets.flatMap { (key, source) ->
                 val parsed = synchronized(cache) { cache[key] } ?: runCatching {
                     parse(if (key.startsWith("inline:")) source else String(book.resource(chapter, source), Charsets.UTF_8))
-                }.getOrDefault(emptyList()).also { synchronized(cache) { cache[key] = it } }
-                parsed.map { Rule(it.compounds, it.childOf, it.firstLetter, it.specificity, order++, it.declarations) }
+                }.getOrNull()?.also { synchronized(cache) { cache[key] = it } } ?: return@flatMap emptyList()
+                if (fontMode != 0) {
+                    val base = if (key.startsWith("inline:")) book.chapters[chapter] else EpubBook.resolve(book.chapters[chapter], source)
+                    parsed.faces.mapTo(faces) { it.relativeTo(base) }
+                }
+                parsed.rules.map { Rule(it.compounds, it.childOf, it.firstLetter, it.specificity, order++, it.declarations) }
             }
-            return ReaderCss(rules)
+            return ReaderCss(rules, if (faces.isEmpty()) null else PublisherFonts(book, faces, fontMode))
         }
 
         /** Measure drop caps against the reader's paint once styles are on the text. */
@@ -299,9 +307,10 @@ class ReaderCss private constructor(private val rules: List<Rule>) {
         private fun attribute(tag: String, name: String) =
             Regex("\\s$name\\s*=\\s*(\"([^\"]*)\"|'([^']*)')", RegexOption.IGNORE_CASE).find(tag)?.let { it.groupValues[2].ifEmpty { it.groupValues[3] } }.orEmpty()
 
-        private fun parse(css: String): List<Rule> {
+        private fun parse(css: String): Sheet {
             val text = css.replace(Regex("/\\*[\\s\\S]*?\\*/"), " ").take(512 * 1024)
             val rules = ArrayList<Rule>()
+            val faces = ArrayList<PublisherFonts.Face>()
             var i = 0
             while (i < text.length) {
                 val open = text.indexOf('{', i)
@@ -312,12 +321,13 @@ class ReaderCss private constructor(private val rules: List<Rule>) {
                 val prelude = text.substring(i, open).substringAfterLast(';').substringAfterLast('}').trim()
                 val body = text.substring(open + 1, (j - 1).coerceAtLeast(open + 1))
                 i = j
-                if (prelude.startsWith("@")) continue // media queries, @font-face, @page: skipped like the firmware
+                if (prelude.equals("@font-face", true)) PublisherFonts.Face.parse(body)?.let(faces::add)
+                if (prelude.startsWith("@")) continue
                 val declarations = declarations(body)
                 if (declarations.isEmpty()) continue
                 prelude.split(',').forEach { selector(it.trim(), declarations)?.let(rules::add) }
             }
-            return rules
+            return Sheet(rules, faces)
         }
 
         private fun selector(source: String, declarations: Map<String, String>): Rule? {

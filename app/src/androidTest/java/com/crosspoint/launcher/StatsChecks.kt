@@ -21,23 +21,30 @@ object StatsChecks {
         val activity = JSONObject("""{"pages_total":42,"books":[{"document":"book","pages_read":42,"page_count":200,"finished_at":null}],"days":[],"reading_days":[]}""")
         check(readingDays(summary, activity) == setOf(today, today.minusDays(1)))
         val documents = """{"items":[{"document":"book","title":"Stats Test Book","status":"reading","percentage":0.21}]}"""
+        val overview = JSONObject("""{"days":3650,"books_finished":9,"pages_read":84,"reading_days":34,"current_streak":3,"longest_streak":6,"finished_this_year":2,"seconds":3600,"sessions":3}""")
+            .put("anchor_day", summary.getInt("anchor_day")).put("history_b64", "Aw==")
+        var missingOverview = false
         var bookStatus = "reading"
         var offline = false
         URL.setURLStreamHandlerFactory { protocol ->
             if (protocol != "https") null else object : URLStreamHandler() {
                 override fun openConnection(url: URL) = object : HttpURLConnection(url) {
-                    override fun getResponseCode(): Int { if (offline) throw java.io.IOException("Offline"); return 200 }
+                    override fun getResponseCode(): Int { if (offline) throw java.io.IOException("Offline"); return if (missingOverview && url.path.endsWith("/overview")) 404 else 200 }
                     override fun getInputStream(): java.io.InputStream {
                         check(url.host == "stats.test")
                         check(getRequestProperty("x-auth-user") in listOf("stats-check", "stats-check-other"))
                         val response = when (url.path) {
                             "/users/auth" -> """{"authorized":"OK"}"""
                             "/api/v1/stats/summary" -> summary.toString()
+                            "/api/v1/stats/overview" -> overview.toString()
                             "/api/v1/stats/activity" -> activity.toString()
                             "/api/v1/documents" -> """{"items":[{"document":"book","title":"Stats Test Book","status":null}]}"""
                             "/api/v1/progress" -> {
-                                check(url.query == "limit=500")
-                                documents.replace("reading", bookStatus)
+                                when (url.query) {
+                                    "limit=500&include_history=1" -> JSONObject(documents.replace("reading", bookStatus)).put("next", "8:book").toString()
+                                    "limit=500&include_history=1&cursor=8%3Abook" -> """{"items":[{"document":"old","title":null,"filename":"Old book","status":"finished","history_only":true}],"next":null}"""
+                                    else -> error("Unexpected progress cursor ${url.query}")
+                                }
                             }
                             else -> error("Unexpected stats request: ${url.path}")
                         }
@@ -71,7 +78,14 @@ object StatsChecks {
         }
         try {
             repo.connect("https://stats.test", "stats-check", "secret")
+            missingOverview = true
+            check(repo.readingStats().isNull("overview"))
+            check(repo.readingTotals().getInt("pages_read") == 42)
+            missingOverview = false
             val data = repo.readingStats()
+            check(data.getJSONObject("overview").getInt("pages_read") == 84)
+            check(repo.readingTotals().getInt("books_finished") == 9)
+            check(data.getJSONArray("books").getJSONObject(1).getBoolean("history_only"))
             check(data.getJSONObject("activity").getInt("pages_total") == 42)
             check(data.getJSONArray("books").getJSONObject(0).getString("status") == "reading") { "Reading Now used raw metadata instead of resolved status" }
             bookStatus = "paused"
@@ -94,7 +108,7 @@ object StatsChecks {
             swipe(50,430)
             waitText("Reading Stats")
             waitText("Pages Read")
-            check(nodes(test.uiAutomation.rootInActiveWindow).any { it.text?.toString() == "42" })
+            check(nodes(test.uiAutomation.rootInActiveWindow).any { it.text?.toString() == "84" })
             swipe(430,50)
             waitText("Browse Books")
             repo.disconnect()

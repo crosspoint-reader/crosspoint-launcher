@@ -23,7 +23,7 @@ object CoverImages {
 
     fun save(open: () -> InputStream, output: File): Boolean {
         val bitmap = decode(open) ?: return false
-        val temp = File(output.path + ".tmp")
+        val temp = File.createTempFile("cover-", ".tmp", output.parentFile)
         try {
             temp.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.JPEG, 80, it)) }
             check(temp.renameTo(output))

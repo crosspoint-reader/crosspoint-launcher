@@ -24,6 +24,8 @@ object ReaderSyncChecks {
     /** Fake CrossPoint Sync clipping store: id -> item, with a revision clock like the server's. */
     private val serverClips = LinkedHashMap<String, JSONObject>()
     private var clipRevision = 0L
+    private val serverBookmarks = LinkedHashMap<String, JSONObject>()
+    private val receivedSessions = mutableSetOf<String>()
     fun connection(url: URL): URLConnection = object : HttpURLConnection(url) {
         val out = ByteArrayOutputStream()
         val result by lazy {
@@ -31,6 +33,31 @@ object ReaderSyncChecks {
             check(getRequestProperty("x-auth-user") == "reader")
             when {
                 url.path == "/users/auth" -> JSONObject().put("authorized", "OK")
+                url.path.startsWith("/api/v1/bookmarks/") && out.size() == 0 -> JSONObject()
+                    .put("sync_version", 2).put("cursor", serverBookmarks.size).put("more", false)
+                    .put("items", org.json.JSONArray(serverBookmarks.values))
+                url.path.startsWith("/api/v1/bookmarks/") -> {
+                    val items = JSONObject(out.toString()).getJSONArray("items")
+                    for (i in 0 until items.length()) {
+                        val item = items.getJSONObject(i)
+                        check(!item.has("offset") && !item.has("ack") && !item.has("edit"))
+                        serverBookmarks[item.getString("id")] = item
+                    }
+                    JSONObject().put("accepted", items.length())
+                }
+                url.path == "/api/v1/stats/sessions" -> {
+                    val items = JSONObject(out.toString()).getJSONArray("items")
+                    val ids = org.json.JSONArray()
+                    for (i in 0 until items.length()) {
+                        val item = items.getJSONObject(i)
+                        val id = item.getString("session_id")
+                        check(!item.has("path") && !item.has("title") && !item.has("account"))
+                        check(item.getLong("ended_at") - item.getLong("started_at") == item.getLong("seconds"))
+                        receivedSessions.add(id)
+                        ids.put(id)
+                    }
+                    JSONObject().put("accepted_session_ids", ids)
+                }
                 url.path == "/api/v1/documents" -> JSONObject().put("items", org.json.JSONArray())
                 url.path.startsWith("/api/v1/progress/") -> JSONObject().put("devices", org.json.JSONArray().put(remote))
                 url.path.startsWith("/api/v1/clippings/") && out.size() == 0 -> synchronized(serverClips) {
@@ -80,7 +107,15 @@ object ReaderSyncChecks {
             fun entry(name: String, value: String) { zip.putNextEntry(java.util.zip.ZipEntry(name)); zip.write(value.toByteArray()); zip.closeEntry() }
             entry("META-INF/container.xml", "<container><rootfiles><rootfile full-path='book.opf'/></rootfiles></container>")
             entry("book.opf", "<package><metadata><title>CSS</title></metadata><manifest><item id='a' href='a.xhtml' media-type='application/xhtml+xml'/></manifest><spine><itemref idref='a'/></spine></package>")
-            entry("a.xhtml", chapter); entry("s.css", css)
+            entry("a.xhtml", chapter.replace("href='s.css'", "href='Styles/s.css'"))
+            entry("Styles/s.css", css + """ @font-face {font-family: Body;src:url('../Fonts/Body.ttf')}
+                @font-face {font-family: Accent;src:url('../Fonts/Accent.ttf')}
+                body {font-family:Body} #x {font-family:Accent}""")
+            for (family in listOf("Body", "Accent")) {
+                zip.putNextEntry(java.util.zip.ZipEntry("Fonts/$family.ttf"))
+                context.resources.openRawResource(R.font.noto_sans_regular).use { it.copyTo(zip) }
+                zip.closeEntry()
+            }
             zip.putNextEntry(java.util.zip.ZipEntry("i.png"))
             android.graphics.Bitmap.createBitmap(40, 20, android.graphics.Bitmap.Config.RGB_565).compress(android.graphics.Bitmap.CompressFormat.PNG, 100, zip)
             zip.closeEntry()
@@ -91,6 +126,18 @@ object ReaderSyncChecks {
         val page = com.crosspoint.launcher.reader.ReaderText.Page(600, 800, 32f, android.graphics.Color.BLACK, false, 8f, 40)
         val built = com.crosspoint.launcher.reader.ReaderText.render(book.chapterHtml(0), book, 0, settings, page, context.resources)
         val (styled, map) = built
+        fun hasEmbeddedFace(content: android.text.Spanned, word: String): Boolean {
+            val at = content.toString().indexOf(word)
+            return content.getSpans(at, at + 1, android.text.style.MetricAffectingSpan::class.java)
+                .any { it.javaClass.simpleName == "EmbeddedFace" }
+        }
+        check(hasEmbeddedFace(styled, "Strong") && !hasEmbeddedFace(styled, "Centered"))
+        for (mode in listOf(2, 0)) {
+            prefs.edit().putInt("publisher_fonts", mode).commit()
+            val chapterText = com.crosspoint.launcher.reader.ReaderText.render(book.chapterHtml(0), book, 0, settings, page, context.resources).text
+            check(hasEmbeddedFace(chapterText, "Centered") == (mode == 2))
+            check(hasEmbeddedFace(chapterText, "Strong") == (mode == 2))
+        }
         prefs.edit().putInt("embedded_style", 0).commit()
         val (plain, _) = com.crosspoint.launcher.reader.ReaderText.render(book.chapterHtml(0), book, 0, settings, page, context.resources)
         check(styled.toString() == plain.toString()) { "CSS changed the text, which would break sync offsets" }
@@ -171,7 +218,8 @@ object ReaderSyncChecks {
         fun views(view: View): List<View> = listOf(view) + if (view is ViewGroup) (0 until view.childCount).flatMap { views(view.getChildAt(it)) } else emptyList()
         fun open() = test.startActivitySync(Intent(context, ReaderActivity::class.java).putExtra("book_path", file.path).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         fun waitUntil(message: String, condition: () -> Boolean) {
-            repeat(150) { if (condition()) return; Thread.sleep(40) }
+            // A cold reader on an e-ink device can take several seconds to lay out the fixture.
+            repeat(500) { if (condition()) return; Thread.sleep(40) }
             error(message)
         }
         val credentials = File(context.noBackupFilesDir, "sync-account.json")
@@ -302,6 +350,24 @@ object ReaderSyncChecks {
             check(synchronized(serverClips) { serverClips[mine.getString("id")]!!.getInt("deleted") == 1 }) { "Local deletion was not uploaded" }
             check(clips.deletions().isEmpty())
             repo.syncClippings = syncedBefore
+            val marks = com.crosspoint.launcher.reader.ReaderBookmarks(prefs, "$key.marks-test", listOf(0))
+            val location = "/body/DocFragment[1]/body/p[3]/text().0"
+            val bookmarkId = com.crosspoint.launcher.reader.ReaderBookmarks.idFor(location)
+            serverBookmarks.clear()
+            serverBookmarks[bookmarkId] = JSONObject().put("id", bookmarkId).put("xpath", location)
+                .put("percentage", 0.5).put("summary", "Excerpt").put("name", "Firmware mark").put("vo", 30)
+            val account = requireNotNull(repo.accountScope)
+            val sessionStart = System.currentTimeMillis() / 1000 - 30
+            repo.recordSession(com.crosspoint.launcher.reader.EpubBook(file), sessionStart, 25, "doc")
+            repo.syncReaderData("doc", marks, account)
+            check(marks.items().single().getString("name") == "Firmware mark")
+            check(receivedSessions.any { it.startsWith("$sessionStart-") })
+            marks.change(marks.items().single(), "Renamed on Android")
+            repo.syncReaderData("doc", marks, account)
+            check(serverBookmarks.getValue(bookmarkId).getString("name") == "Renamed on Android")
+            marks.change(marks.items().single(), null)
+            repo.syncReaderData("doc", marks, account)
+            check(marks.items().isEmpty() && serverBookmarks.getValue(bookmarkId).getInt("deleted") == 1)
         } finally {
             offline = false
             test.runOnMainSync { active?.finish() }

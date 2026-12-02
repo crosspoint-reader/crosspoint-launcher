@@ -96,8 +96,13 @@ class IntegrationChecks : Instrumentation() {
             }
             entry("META-INF/container.xml", "<container><rootfiles><rootfile full-path='book.opf'/></rootfiles></container>")
             entry("book.opf", "<package><metadata><title>Reader Check</title></metadata><manifest><item id='a' href='a.xhtml' media-type='application/xhtml+xml'/><item id='b' href='b.xhtml' media-type='application/xhtml+xml'/></manifest><spine><itemref idref='a'/><itemref idref='b'/></spine></package>")
-            entry("a.xhtml", "<html><body>" + (1..80).joinToString("") { "<p>Paragraph $it. The native reader keeps just this chapter in memory, notwithstanding extraordinarily incomprehensible internationalization requirements.</p>" } + "</body></html>")
-            entry("b.xhtml", "<html><body><h1>Last chapter</h1><p>The end.</p></body></html>")
+            entry("a.xhtml", "<html><body>" + (1..80).joinToString("") {
+                val label = if (it == 1) "<a href='b.xhtml#note'>Paragraph 1</a>" else "Paragraph $it"
+                "<p>$label. The native reader keeps just this chapter in memory, notwithstanding extraordinarily incomprehensible internationalization requirements.</p>"
+            } + "</body></html>")
+            entry("b.xhtml", "<html><body><h1>Last chapter</h1><p id='note'>The end.</p>" +
+                (1..20).joinToString("") { "<h2>Heading $it</h2><p>${"Paragraph text for layout. ".repeat(12)}</p>" } +
+                "<p style='break-before: page'>Forced page</p></body></html>")
         }
         fun views(view: android.view.View): List<android.view.View> = listOf(view) +
             if (view is android.view.ViewGroup) (0 until view.childCount).flatMap { views(view.getChildAt(it)) } else emptyList()
@@ -117,6 +122,49 @@ class IntegrationChecks : Instrumentation() {
         val savedPrefs = readerPrefs.all.toMap()
         readerPrefs.edit().clear().commit()
         val activity = open()
+        loaded(activity)
+        runOnMainSync {
+            val all = views(activity.window.decorView)
+            val scroll = all.filterIsInstance<android.widget.ScrollView>().single()
+            val view = all.filterIsInstance<android.widget.TextView>().maxBy { it.text.length }
+            val x = view.layout.getPrimaryHorizontal(3) + view.paddingLeft
+            val y = view.layout.getLineBaseline(0).toFloat() + view.paddingTop - 1
+            val now = android.os.SystemClock.uptimeMillis()
+            for (action in listOf(android.view.MotionEvent.ACTION_DOWN, android.view.MotionEvent.ACTION_UP)) {
+                val event = android.view.MotionEvent.obtain(now, now + 30, action, x, y, 0)
+                scroll.dispatchTouchEvent(event)
+                event.recycle()
+            }
+        }
+        fun waitForNote(): Boolean {
+            repeat(100) {
+                var found = false
+                runOnMainSync { found = views(activity.window.decorView).filterIsInstance<android.widget.TextView>()
+                    .any { it.text.toString() == "Chapter 2 of 2" } }
+                if (found) { waitForIdleSync(); return true }
+                Thread.sleep(40)
+            }
+            return false
+        }
+        check(waitForNote()) { "Tapping an internal link did not open the target chapter" }
+        runOnMainSync {
+            val view = views(activity.window.decorView).filterIsInstance<android.widget.TextView>().maxBy { it.text.length }
+            val layout = view.layout
+            val text = view.text.toString()
+            val pages = activity.javaClass.getDeclaredField("pages").apply { isAccessible = true }.get(activity) as IntArray
+            check(pages.size > 2 && layout.getLineStart(pages.last()) == text.indexOf("Forced page"))
+            for (first in pages.drop(1)) {
+                val at = layout.getLineStart(first)
+                val previous = layout.getLineStart(first - 1)
+                check(!text.substring(previous, at).trim().startsWith("Heading")) { "Heading stranded on previous page" }
+                if (text[at - 1] != '\n') {
+                    check(previous > 0 && text[previous - 1] != '\n') { "Paragraph started on the last line of a page" }
+                    val end = layout.getLineEnd(first)
+                    check(end < text.length && text[end - 1] != '\n') { "Paragraph ended on the first line of a page" }
+                }
+            }
+        }
+        runOnMainSync { (activity as com.crosspoint.launcher.reader.ReaderActivity).onBackPressedDispatcher.onBackPressed() }
         loaded(activity)
         runOnMainSync {
             val all = views(activity.window.decorView)
@@ -268,7 +316,7 @@ class IntegrationChecks : Instrumentation() {
             val content = view.text.toString()
             val width = view.width - view.totalPaddingLeft - view.totalPaddingRight
             check(kotlin.math.abs(view.textSize - android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP, 30f, metrics)) < 1f) { "Font size not applied" }
-            check(view.lineSpacingMultiplier == 1.05f) { "Noto Sans extra-wide spacing not applied: ${view.lineSpacingMultiplier}" }
+            check(kotlin.math.abs(view.lineHeight - view.textSize * 1.45f) <= 1f) { "Legacy extra-wide line spacing did not migrate" }
             val margin = (40 * metrics.density).toInt()
             check(view.paddingLeft == margin && view.paddingRight == margin && view.paddingTop == margin && view.paddingBottom == margin) { "Screen margin not applied to every edge" }
             check(!view.paint.isAntiAlias) { "Anti-aliasing toggle not applied" }
@@ -304,7 +352,14 @@ class IntegrationChecks : Instrumentation() {
                 layout.getLineEnd(it) < content.length && content[layout.getLineEnd(it) - 1] != '\n' &&
                     content.substring(layout.getLineStart(it), layout.getLineEnd(it)).trim().contains(' ')
             }
-            check(wrapped.isNotEmpty() && wrapped.all { layout.getLineWidth(it) >= width - 2 }) { "Justified lines do not fill the text width: " + wrapped.filter { layout.getLineWidth(it) < width - 2 }.take(4).joinToString { "line $it ${layout.getLineWidth(it)}/$width '${content.substring(layout.getLineStart(it), layout.getLineEnd(it)).take(40)}'" } }
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                check(wrapped.isNotEmpty() && wrapped.all { layout.getLineWidth(it) >= width - 2 }) {
+                    "Justified lines do not fill the text width"
+                }
+            } else {
+                check(view.justificationMode == android.graphics.text.LineBreaker.JUSTIFICATION_MODE_NONE &&
+                    wrapped.any { layout.getLineWidth(it) < width - 2 }) { "Expected ragged-right selectable text on Android 10/11" }
+            }
             // A break with letters on both sides only happens inside a hyphenated word.
             fun midWord(line: Int) = layout.getLineEnd(line).let { end -> end in 1 until content.length && content[end - 1].isLetter() && content[end].isLetter() }
             check((0 until layout.lineCount).any(::midWord)) { "Hyphenation did not hyphenate any line" }
@@ -341,6 +396,7 @@ class IntegrationChecks : Instrumentation() {
         var uploaded: JSONObject? = null
         var newest = 0L
         var offline = false
+        val readAt = System.currentTimeMillis() / 1000 - 86_400
         var progressWrites = 0
         URL.setURLStreamHandlerFactory { protocol ->
             if (protocol != "https") null else object : URLStreamHandler() {
@@ -359,31 +415,54 @@ class IntegrationChecks : Instrumentation() {
                             if (url.path == "/redirect") code = 302 else body = image
                             return
                         }
+                        if (url.host == "api.metadata.dev") {
+                            check(getRequestProperty("x-auth-key") == null && getRequestProperty("Authorization") == null)
+                            val record = """{"title":"A Book","author":"An Author","cover_url":"https://covers.test/redirect"}"""
+                            body = when {
+                                url.path == "/books/9780441013593" -> record
+                                url.path == "/books" && url.query == "title=A+Book&author=An+Author" -> """{"books":[$record]}"""
+                                url.query == "title=Ambiguous" -> """{"books":[{"title":"Ambiguous","author":"One"},{"title":"Ambiguous","author":"Two"}]}"""
+                                else -> error("Unexpected metadata lookup $url")
+                            }.toByteArray()
+                            return
+                        }
                         check(url.host == "sync.test")
+                        check(url.path.startsWith("/reading/"))
+                        val path = url.path.removePrefix("/reading")
+                        if (path.startsWith("/api/v1/library/covers/")) {
+                            check(getRequestProperty("x-auth-key") == null && getRequestProperty("x-auth-user") == null)
+                            code = 302
+                            return
+                        }
                         check(getRequestProperty("x-auth-user") == "reader")
                         if (getRequestProperty("x-auth-key") != passwordHash) { code = 401; return }
                         when {
-                            url.path == "/users/create" -> {
+                            path == "/users/create" -> {
                                 check(requestMethod == "POST")
                                 check(JSONObject(output.toString()).getString("password") == passwordHash)
                                 code = 201
                             }
-                            url.path == "/users/auth" -> json = "{\"authorized\":\"OK\"}"
-                            url.path == "/api/v1/documents" && requestMethod == "GET" -> json = "{\"items\":[]}"
-                            url.path == "/api/v1/documents" -> {
+                            path == "/users/auth" -> json = "{\"authorized\":\"OK\"}"
+                            path == "/api/v1/documents" && requestMethod == "GET" -> json = when (url.query) {
+                                null -> """{"items":[{"document":"x","title":"Duplicate"}],"next":"7:x"}"""
+                                "cursor=7%3Ax" -> """{"items":[{"document":"y","title":"Duplicate"},{"document":"z","title":"Page Two","cover_url":"/api/v1/library/covers/first"}],"next":null}"""
+                                else -> error("Unexpected document cursor ${url.query}")
+                            }
+                            path == "/api/v1/documents" -> {
                                 check(requestMethod == "PUT")
                                 uploaded = JSONObject(output.toString()).getJSONArray("items").getJSONObject(0)
                             }
-                            url.path.endsWith("/cover") -> json = "{\"url\":\"https://covers.test/redirect\",\"pages\":100}"
-                            url.path.startsWith("/api/v1/progress/") -> json = "{\"devices\":[{\"timestamp\":$newest}]}"
-                            url.path == "/api/v1/progress" -> {
+                            path.startsWith("/api/v1/progress/") -> json = "{\"devices\":[{\"timestamp\":$newest}]}"
+                            path == "/api/v1/progress" -> {
                                 check(requestMethod == "PUT")
                                 val progress = JSONObject(output.toString())
                                 check(progress.getDouble("percentage") == 0.5)
                                 check(progress.getString("progress") == "crosspoint-launcher:1:40")
+                                check(progress.getLong("timestamp") == readAt)
+                                check(progress.getJSONObject("metadata").getString("language") == "de-DE")
                                 progressWrites++
                             }
-                            url.path == "/api/v1/stats/activity" -> json = "{\"pages_total\":50,\"books\":[],\"days\":[]}"
+                            path == "/api/v1/stats/activity" -> json = "{\"pages_total\":50,\"books\":[],\"days\":[]}"
                             else -> error("Unexpected endpoint: $url")
                         }
                         body = json.toByteArray()
@@ -400,22 +479,32 @@ class IntegrationChecks : Instrumentation() {
         }
         val repo = SyncRepository(context)
         check(!repo.connected)
+        val isbnBook = Book(File(sandbox, "isbn.epub").path, "A Book", "", null, 1L, "9780441013593")
+        check(repo.fetchCover(isbnBook).author == "An Author" && repo.cachedMetadata(isbnBook).coverPath != null)
+        check(repo.cachedMetadata(isbnBook).author == "An Author")
+        check(repo.lookupExternal("Ambiguous")?.author.isNullOrEmpty())
         check(runCatching { repo.connect("http://sync.test", "reader", "secret") }.isFailure)
-        repo.connect("https://sync.test", "reader", "secret", signup = true)
+        repo.connect("https://sync.test/reading", "reader", "secret", signup = true)
         check(repo.connected)
-        check(runCatching { repo.connect("https://sync.test", "reader", "wrong") }.isFailure)
+        check(runCatching { repo.connect("https://sync.test/reading", "reader", "wrong") }.isFailure)
         check(repo.connected && repo.username == "reader") // Failed login preserves account.
         val epub = File(sandbox, "Book.epub").apply { writeText("test content") }
         val book = Book(epub.path, "A Book", "An Author", null, epub.lastModified())
+        check(repo.lookup("Duplicate") == null)
+        check(repo.lookup("Page Two")?.coverPath != null)
+        File(epub.path + ".meta.json").writeText("""{"bookfusion_id":"123","extra":"private"}""")
         val enriched = repo.fetchCover(book)
+        check(uploaded?.getString("bookfusion_id") == "123" && uploaded?.has("extra") == false)
         check(uploaded?.getString("title") == book.title)
         check(uploaded?.getString("document") == repo.documentId(book))
+        val firmwareId = MessageDigest.getInstance("MD5").digest(epub.name.toByteArray()).joinToString("") { "%02x".format(it) }
+        check(repo.documentId(book) == firmwareId) { "A new book must use the firmware's default document ID" }
         val bitmap = BitmapFactory.decodeFile(enriched.coverPath)
         check(maxOf(bitmap.width, bitmap.height) <= 600); bitmap.recycle()
         val count = requests.size
         check(repo.fetchCover(book).coverPath == enriched.coverPath)
         check(requests.size == count) // Warm cover load makes no requests.
-        repo.queueProgress(repo.documentId(book), book.title, book.author, epub.name, 1, 40, 0.5)
+        repo.queueProgress(repo.documentId(book), book.title, book.author, epub.name, 1, 40, 0.5, atMillis = readAt * 1000, language = "de-DE")
         offline = true
         check(SyncRepository(context).fetchCover(book).coverPath == enriched.coverPath) { "Saved cover unavailable offline" }
         val firstOfflineFile = File(sandbox, "First Offline.epub").apply { writeText("new offline book") }

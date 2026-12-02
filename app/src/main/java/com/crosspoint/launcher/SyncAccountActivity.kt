@@ -98,10 +98,8 @@ class SyncAccountActivity : ComponentActivity() {
                 status.text = "Loading stats…"
                 lifecycleScope.launch {
                     try {
-                        val stats = withContext(Dispatchers.IO) { sync.flushProgress(); sync.activityStats() }
-                        val books = stats.getJSONArray("books")
-                        val finished = (0 until books.length()).count { !books.getJSONObject(it).isNull("finished_at") }
-                        status.text = "${books.length()} books · $finished finished\n${stats.optInt("pages_total")} estimated pages\n${stats.getJSONArray("days").length()} reading days"
+                        val stats = withContext(Dispatchers.IO) { sync.flushProgress(); sync.readingTotals() }
+                        status.text = "${stats.getInt("books_finished")} finished · ${stats.getInt("pages_read")} estimated pages\n${stats.getInt("reading_days")} reading days"
                     } catch (e: CancellationException) { throw e
                     } catch (e: Exception) { status.text = e.message }
                 }

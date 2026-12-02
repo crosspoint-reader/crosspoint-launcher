@@ -46,7 +46,7 @@ internal fun readingDays(summary: JSONObject, activity: JSONObject): Set<LocalDa
     }
     val history = runCatching { Base64.decode(summary.optString("history_b64"), Base64.DEFAULT) }.getOrDefault(byteArrayOf())
     val anchor = LocalDate.of(2000, 1, 1).plusDays(summary.optLong("anchor_day"))
-    for (i in 0 until minOf(history.size * 8, 730)) {
+    for (i in 0 until minOf(history.size * 8, summary.optInt("days", 730))) {
         if ((history[i / 8].toInt() shr (i % 8)) and 1 != 0) result.add(anchor.minusDays(i.toLong()))
     }
     return result.filterTo(mutableSetOf()) { !it.isAfter(LocalDate.now()) }
@@ -141,9 +141,15 @@ internal fun StatsContent(data: JSONObject, error: String? = null) {
     val summary = data.getJSONObject("summary")
     val activity = data.getJSONObject("activity")
     val library = data.optJSONArray("books").objects()
-    val titles = library.associate { it.optString("document") to it.optString("title").ifBlank { it.optString("filename", "Untitled") } }
+    val overview = data.optJSONObject("overview")
+    val titles = library.associate { book ->
+        val title = listOf("title", "filename").firstNotNullOfOrNull { field ->
+            book.optString(field).takeUnless { book.isNull(field) || it.isBlank() }
+        }
+        book.getString("document") to (title ?: "Untitled")
+    }
     val books = activity.optJSONArray("books").objects().filter { titles.containsKey(it.optString("document")) }
-    val days = remember(data) { readingDays(summary, activity) }
+    val days = remember(data) { readingDays(overview ?: summary, activity) }
     val finished = books.filter { it.optLong("finished_at") > 0 }
     val timeAvailable = (summary.optJSONArray("devices")?.length() ?: 0) > 0
     var timeline by remember { mutableStateOf(false) }
@@ -165,22 +171,26 @@ internal fun StatsContent(data: JSONObject, error: String? = null) {
         if (!timeline) {
             item {
                 val totals = listOf(
-                    "Pages Read" to books.sumOf { it.optLong("pages_read") }.toString(),
-                    "Books Finished" to finished.size.toString(),
+                    "Pages Read" to (overview?.getLong("pages_read") ?: activity.optLong("pages_total")).toString(),
+                    "Books Finished" to (overview?.getInt("books_finished") ?: finished.size).toString(),
                     "Reading Now" to library.count { it.optString("status") == "reading" }.toString(),
-                    "Reading Days" to days.size.toString(),
-                    "Finished This Year" to finished.count {
+                    "Reading Days" to (overview?.getInt("reading_days") ?: days.size).toString(),
+                    "Finished This Year" to (overview?.getInt("finished_this_year") ?: finished.count {
                         java.time.Instant.ofEpochSecond(it.optLong("finished_at")).atZone(java.time.ZoneId.systemDefault()).year == LocalDate.now().year
-                    }.toString(),
+                    }).toString(),
                     "Pages per Book" to books.filter { it.optLong("page_count") > 0 }.let { known ->
                         if (known.isEmpty()) "—" else (known.sumOf { it.optLong("page_count") } / known.size).toString()
                     }
-                ) + if (timeAvailable) listOf(
-                    "Time Read" to duration(summary.optLong("seconds")),
-                    "Current Streak" to "${summary.optInt("current_streak")} days",
-                    "Longest Streak" to "${summary.optInt("streak")} days",
-                    "Sessions" to summary.optInt("sessions").toString()
-                ) else emptyList()
+                ) + buildList {
+                    if (overview != null || timeAvailable) {
+                        add("Current Streak" to "${overview?.getInt("current_streak") ?: summary.optInt("current_streak")} days")
+                        add("Longest Streak" to "${overview?.getInt("longest_streak") ?: summary.optInt("streak")} days")
+                    }
+                    if (timeAvailable || (overview?.optLong("seconds") ?: 0L) > 0) {
+                        add("Time Read" to duration((overview ?: summary).optLong("seconds")))
+                        add("Sessions" to (overview ?: summary).optInt("sessions").toString())
+                    }
+                }
                 totals.chunked(2).forEach { pair ->
                     Row(Modifier.fillMaxWidth()) {
                         pair.forEach { (label, value) ->

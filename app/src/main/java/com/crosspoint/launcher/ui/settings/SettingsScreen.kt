@@ -254,7 +254,7 @@ fun SettingsScreen(
                 }
                 "CrossPoint Sync" -> {
                     item { ActionRow("Account and Reading Stats", "Log in or sign up", "globe") { context.startActivity(android.content.Intent(context, com.crosspoint.launcher.SyncAccountActivity::class.java)) } }
-                    item { ActionRow("Fetch Missing Covers", "Adds books to your synced library", "download") { if (!syncBusy) vm.fetchMissingCovers() } }
+                    item { ActionRow("Fetch Missing Covers", "Look up covers on metadata.dev", "download") { if (!syncBusy) vm.fetchMissingCovers() } }
                     item {
                         // Same toggle as the firmware's CrossPoint Sync > Sync Clippings; syncs with each book's reading position.
                         val sync = remember { com.crosspoint.launcher.data.SyncRepository(context) }

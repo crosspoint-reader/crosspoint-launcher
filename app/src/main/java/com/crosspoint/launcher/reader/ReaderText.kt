@@ -41,7 +41,7 @@ object ReaderText {
             1 -> Placeholder(page)
             else -> runCatching { image(book.resource(chapter, src), page, resources) }.getOrNull() ?: Placeholder(page)
         }
-        val css = if (embedded) runCatching { ReaderCss.forChapter(book, chapter, html) }.getOrNull() else null
+        val css = if (embedded) runCatching { ReaderCss.forChapter(book, chapter, html, settings[S.PUBLISHER_FONTS]) }.getOrNull() else null
         val cssPage = ReaderCss.Page(page.width, page.textSize, page.lineHeight, page.color, if (page.night) 0xFF333333.toInt() else 0xFFDDDDDD.toInt())
         // Our own XHTML builder; chapters it can't parse fall back to Html.fromHtml so a book always opens.
         val built = runCatching {

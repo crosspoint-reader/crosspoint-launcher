@@ -2,7 +2,7 @@
 # Bump the version, build a release signed with the CrossPoint key, and publish it to android.crosspointreader.com.
 # Usage: scripts/release.sh          minor bump (1.2.3 -> 1.3.0)
 #        scripts/release.sh patch    patch bump (1.2.3 -> 1.2.4)
-# The key is ~/.android/crosspoint-release.jks; its password is in the macOS Keychain.
+# scripts/with-release-key.sh supplies the Android signing credentials.
 # On success the VERSION bump is committed and tagged (v1.3.0).
 set -e
 cd "$(dirname "$0")/.."
@@ -27,11 +27,7 @@ VERSION_CODE=$(( $(date +%s) / 60 ))   # minutes since epoch: always increases, 
 echo "$VERSION_NAME" > VERSION
 trap 'echo "$OLD" > VERSION; echo "Release failed; VERSION restored to $OLD."' EXIT
 
-export CROSSPOINT_KEYSTORE="${CROSSPOINT_KEYSTORE:-$HOME/.android/crosspoint-release.jks}"
-CROSSPOINT_KEYSTORE_PASSWORD=$(security find-generic-password -a crosspoint-release -s crosspoint-release-keystore -w)
-export CROSSPOINT_KEYSTORE_PASSWORD
-
-./gradlew -q :app:assembleRelease -PversionCode="$VERSION_CODE"
+scripts/with-release-key.sh ./gradlew --no-daemon -q :app:assembleRelease -PversionCode="$VERSION_CODE"
 APK=app/build/outputs/apk/release/app-release.apk
 
 SDK=${ANDROID_HOME:-$HOME/Library/Android/sdk}

@@ -218,14 +218,24 @@ public final class EpubBook {
     }
 
     public static byte[] readEntry(ZipFile zip, String path) throws IOException {
+        return readEntry(zip, path, MAX_ENTRY);
+    }
+
+    public byte[] fontBytes(String path, int limit) throws IOException {
+        try (ZipFile zip = new ZipFile(file)) {
+            return readEntry(zip, path, Math.min(limit, 8 * 1024 * 1024));
+        }
+    }
+
+    private static byte[] readEntry(ZipFile zip, String path, int limit) throws IOException {
         ZipEntry entry = zip.getEntry(path);
         if (entry == null) throw new IOException("Missing EPUB entry: " + path);
-        if (entry.getSize() > MAX_ENTRY) throw new IOException("EPUB section exceeds the 1 MiB low-memory limit. Use Open with for this book.");
+        if (entry.getSize() > limit) throw new IOException("EPUB resource exceeds the reader's size limit. Use Open with for this book.");
         try (InputStream in = zip.getInputStream(entry); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
             byte[] buffer = new byte[8192];
             int count;
             while ((count = in.read(buffer)) != -1) {
-                if (out.size() + count > MAX_ENTRY) throw new IOException("EPUB section is too large");
+                if (out.size() + count > limit) throw new IOException("EPUB section is too large");
                 out.write(buffer, 0, count);
             }
             return out.toByteArray();

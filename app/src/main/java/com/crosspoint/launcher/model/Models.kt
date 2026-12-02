@@ -62,7 +62,8 @@ data class Book(
     val title: String,
     val author: String,
     val coverPath: String?,
-    val lastModified: Long
+    val lastModified: Long,
+    val isbn: String = ""
 )
 
 /** An installed, launchable Android application. */

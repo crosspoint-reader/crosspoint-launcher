@@ -53,9 +53,7 @@ class EpubScanner(private val context: Context, private val sync: SyncRepository
         files.sortedByDescending { it.lastModified() }
             .mapNotNull {
                 coroutineContext.ensureActive()
-                runCatching { cachedParse(it).let { book ->
-                    book.copy(coverPath = book.coverPath ?: sync.cachedCover(book))
-                } }.getOrNull()
+                runCatching { sync.cachedMetadata(cachedParse(it)) }.getOrNull()
             }
     }
 
@@ -82,9 +80,9 @@ class EpubScanner(private val context: Context, private val sync: SyncRepository
         runCatching {
             val json = JSONObject(entry.readText())
             val cover = json.optString("cover").ifBlank { null }
-            if (json.getLong("modified") == file.lastModified() && json.getLong("size") == file.length() &&
+            if (json.has("isbn") && json.getLong("modified") == file.lastModified() && json.getLong("size") == file.length() &&
                 (cover == null || File(cover).isFile)) {
-                return Book(file.safeCanonicalPath(), json.getString("title"), json.getString("author"), cover, file.lastModified())
+                return Book(file.safeCanonicalPath(), json.getString("title"), json.getString("author"), cover, file.lastModified(), json.optString("isbn"))
             }
         }
         val book = parse(file)
@@ -92,7 +90,7 @@ class EpubScanner(private val context: Context, private val sync: SyncRepository
             val temp = File(entry.path + ".tmp")
             temp.writeText(JSONObject().apply {
                 put("modified", file.lastModified()); put("size", file.length())
-                put("title", book.title); put("author", book.author); put("cover", book.coverPath.orEmpty())
+                put("isbn", book.isbn); put("title", book.title); put("author", book.author); put("cover", book.coverPath.orEmpty())
             }.toString())
             if (!temp.renameTo(entry)) temp.delete()
         }
@@ -104,6 +102,7 @@ class EpubScanner(private val context: Context, private val sync: SyncRepository
             val opfPath = findOpfPath(zip)
             var title = file.nameWithoutExtension
             var author = ""
+            var isbn = ""
             var coverHref: String? = null
             var coverId: String? = null
             val manifest = HashMap<String, String>()        // id -> href
@@ -118,6 +117,10 @@ class EpubScanner(private val context: Context, private val sync: SyncRepository
                             if (event == XmlPullParser.START_TAG) {
                                 when (parser.name) {
                                     "title" -> parser.nextText().trim().let { if (it.isNotEmpty()) title = it }
+                                    "identifier" -> {
+                                        val raw = parser.nextText().trim().removePrefix("urn:isbn:").replace("-", "").replace(" ", "")
+                                        if (raw.matches(Regex("(?:97[89][0-9]{10}|[0-9]{9}[0-9Xx])"))) isbn = raw
+                                    }
                                     "creator" -> parser.nextText().trim().let { if (it.isNotEmpty() && author.isEmpty()) author = it }
                                     "meta" -> {
                                         if (parser.getAttributeValue(null, "name") == "cover") {
@@ -155,7 +158,7 @@ class EpubScanner(private val context: Context, private val sync: SyncRepository
                 title = title,
                 author = author,
                 coverPath = coverFile?.absolutePath,
-                lastModified = file.lastModified()
+                lastModified = file.lastModified(), isbn = isbn
             )
         }
     }

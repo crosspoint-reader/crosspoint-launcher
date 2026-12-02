@@ -19,6 +19,10 @@ class ReaderSettings(private val prefs: SharedPreferences) {
     }
 
     init {
+        if (prefs.contains("line_spacing") && !prefs.contains(LINE_SPACING.key)) {
+            val percent = listOf(10, 20, 30, 45).getOrNull(prefs.getInt("line_spacing", 1)) ?: 20
+            prefs.edit().putInt(LINE_SPACING.key, percent).remove("line_spacing").apply()
+        }
         // Earlier builds stored this as a boolean.
         if (prefs.all["keep_screen_on"] is Boolean) prefs.edit().putInt(KEEP_AWAKE.key, if (prefs.getBoolean("keep_screen_on", false)) 1 else 0)
             .remove("keep_screen_on").apply()
@@ -37,13 +41,6 @@ class ReaderSettings(private val prefs: SharedPreferences) {
 
     /** The firmware's built-in reader fonts, then fonts added from the device and the shared Fonts folder. */
     fun fontFamilies(context: Context): List<String> = BUNDLED_FONTS.keys.toList() + deviceFonts(context).keys.sorted()
-
-    /** Firmware getReaderLineCompression: per-family multipliers on the font's natural line height. */
-    fun lineMultiplier(): Float = when (fontFamily) {
-        "Noto Sans" -> floatArrayOf(0.90f, 0.95f, 1.0f, 1.05f)
-        in BUNDLED_FONTS -> floatArrayOf(0.95f, 1.0f, 1.1f, 1.2f)
-        else -> floatArrayOf(0.95f, 1.0f, 1.3f, 1.6f) // SD-card / device fonts get the firmware's wider scale
-    }[index(LINE_SPACING)]
 
     fun typeface(context: Context, name: String = fontFamily): Typeface =
         BUNDLED_FONTS[name]?.let { ResourcesCompat.getFont(context, it) }
@@ -129,7 +126,8 @@ class ReaderSettings(private val prefs: SharedPreferences) {
 
         // --- Text (Font button) ---
         val FONT_SIZE = Setting("font_size", "Font Size", (12..40 step 2).map { "$it" }, 4, (12..40 step 2).toList(), stepper = true, icon = "a_large_small")
-        val LINE_SPACING = Setting("line_spacing", "Line Spacing", listOf("Tight", "Normal", "Wide", "Extra wide"), 1, icon = "rows_3")
+        val LINE_SPACING = Setting("line_spacing_percent", "Line Spacing",
+            listOf("0%", "+10%", "+20%", "+30%", "+45%", "+60%", "+75%"), 2, listOf(0, 10, 20, 30, 45, 60, 75), icon = "rows_3")
         val WORD_SPACING = Setting("word_spacing", "Word Spacing", (50..200 step 25).map { "$it%" }, 2, (50..200 step 25).toList(), stepper = true, icon = "columns_3")
         val CHARACTER_SPACING = Setting("character_spacing", "Character Spacing", listOf("−2", "−1", "0", "+1", "+2"), 2, (-2..2).toList(), stepper = true, icon = "columns_3")
         val MARGIN = Setting("screen_margin", "Screen Margin", (5..40 step 5).map { "$it" }, 2, (5..40 step 5).toList(), stepper = true, icon = "square_dashed")
@@ -139,11 +137,12 @@ class ReaderSettings(private val prefs: SharedPreferences) {
         val HYPHENATION = Setting("hyphenation", "Hyphenation", OFF_ON, 0, icon = "file_text")
         val FOCUS_READING = Setting("focus_reading", "Focus Reading", OFF_ON, 0, icon = "book_open_text")
         val EMBEDDED_STYLE = Setting("embedded_style", "Book's Embedded Style", OFF_ON, 1, icon = "paintbrush")
+        val PUBLISHER_FONTS = Setting("publisher_fonts", "Publisher Fonts", listOf("Off", "Ignore Body Font", "All Text"), 1, icon = "type")
         val ANTI_ALIASING = Setting("text_anti_aliasing", "Text Anti-Aliasing", OFF_ON, 1, icon = "sparkles")
         val FONT_HINTING = Setting("font_hinting", "Font Hinting", OFF_ON, 0, icon = "type")
         val IMAGES = Setting("image_rendering", "Images", listOf("Display", "Placeholder", "Hide"), 0, icon = "image")
         val TEXT = listOf(FONT_SIZE, LINE_SPACING, WORD_SPACING, CHARACTER_SPACING, MARGIN, ALIGNMENT, EXTRA_SPACING,
-            INDENT, HYPHENATION, FOCUS_READING, EMBEDDED_STYLE, ANTI_ALIASING, FONT_HINTING, IMAGES)
+            INDENT, HYPHENATION, FOCUS_READING, EMBEDDED_STYLE, PUBLISHER_FONTS, ANTI_ALIASING, FONT_HINTING, IMAGES)
 
         // --- Display (Settings button) ---
         val CONTINUOUS_SCROLL = Setting("continuous_scroll", "Continuous Scroll", OFF_ON, 0, icon = "scroll_text")

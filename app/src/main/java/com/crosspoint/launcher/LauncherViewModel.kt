@@ -220,8 +220,8 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
                 for ((index, book) in pending.withIndex()) {
                     syncStatus.value = "Looking up covers: ${index + 1}/${pending.size}"
                     val enriched = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { syncRepo.fetchCover(book) }
-                    if (enriched.coverPath != null) {
-                        found++
+                    if (enriched != book) {
+                        if (enriched.coverPath != null) found++
                         _books.value = _books.value.map { if (it.filePath == book.filePath) enriched else it }
                     }
                 }

@@ -117,6 +117,7 @@ class ChapterBuilder(
         if (tag == "a" || tag in BLOCKS) attributes[elements.lastIndex] =
             mapOf("href" to attribute("href"), "align" to attribute("align").lowercase()).filterValues { it.isNotEmpty() }
         attribute("id").takeIf { it.isNotEmpty() }?.let { ids.putIfAbsent(it, text.length) }
+        if (tag == "a") attribute("name").takeIf { it.isNotEmpty() }?.let { ids.putIfAbsent(it, text.length) }
         val pre = tag == "pre" || (open.lastOrNull()?.pre ?: false) || preserves(elements, elements.lastIndex)
         open += Open(tag, elements.lastIndex, xpath, text.length, pre)
         when (tag) {
@@ -179,6 +180,7 @@ class ChapterBuilder(
             "pre" -> span(TypefaceSpan("monospace"))
             "a" -> attributeOf(node, "href")?.let { span(URLSpan(it)) }
             "h1", "h2", "h3", "h4", "h5", "h6" -> {
+                paragraph(Heading())
                 span(StyleSpan(Typeface.BOLD))
                 span(RelativeSizeSpan(HEADING_SIZES[node.tag[1] - '1']))
             }
@@ -194,6 +196,8 @@ class ChapterBuilder(
             "right" -> paragraph(AlignmentSpan.Standard(Layout.Alignment.ALIGN_OPPOSITE))
         }
     }
+
+    class Heading
 
     private val attributes = HashMap<Int, Map<String, String>>()
     private fun attributeOf(node: Open, name: String): String? = attributes[node.element]?.get(name)

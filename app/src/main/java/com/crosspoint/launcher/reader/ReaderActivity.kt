@@ -67,7 +67,6 @@ import android.widget.SeekBar
 import android.widget.Toast
 import com.crosspoint.launcher.reader.ReaderSettings.Companion as S
 import com.crosspoint.launcher.util.ScreenRefresh
-import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Date
 import kotlin.math.abs
@@ -98,6 +97,7 @@ class ReaderActivity : ComponentActivity(), ReaderPanelHost {
     private var autoTurn = 0
     private var autoTurnJob: Job? = null
     private var document: String? = null
+    private var serviceIds = JSONObject()
     private val sync by lazy { com.crosspoint.launcher.data.SyncRepository(applicationContext) }
     private var finished = false
     private var positionMap: EpubPosition? = null
@@ -112,13 +112,62 @@ class ReaderActivity : ComponentActivity(), ReaderPanelHost {
     private lateinit var topMask: View
     private lateinit var spacer: View
     private var syncJob: Job? = null
+    private var manualSyncQueued = false
     private var checkpointJob: Job? = null
     private var lastQueuedAt = 0L
     private var accountScope: String? = null
+    private var foreground = false
+    private var readingSince = 0L
+    private var readingStartedAt = 0L
+    private var activeMillis = 0L
+    private var lastInteraction = 0L
+
+    private fun resumeReadingTime() {
+        if (!foreground || !ready || panel.value != null || readingSince != 0L) return
+        readingSince = android.os.SystemClock.elapsedRealtime()
+        lastInteraction = readingSince
+        if (readingStartedAt == 0L) readingStartedAt = System.currentTimeMillis() / 1000
+    }
+
+    private fun pauseReadingTime() {
+        if (readingSince == 0L) return
+        val until = minOf(android.os.SystemClock.elapsedRealtime(), lastInteraction + 30 * 60_000L)
+        activeMillis += (until - readingSince).coerceAtLeast(0)
+        readingSince = 0
+    }
+
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        pauseReadingTime()
+        resumeReadingTime()
+    }
+
+    private fun finishReadingSession() {
+        pauseReadingTime()
+        book?.let { current ->
+            if (activeMillis >= 10_000) sync.recordSession(current, readingStartedAt, activeMillis / 1000,
+                document.takeIf { accountScope == sync.accountScope })
+        }
+        activeMillis = 0
+        readingStartedAt = 0
+    }
+    private val linkHistory = ArrayDeque<Pair<Int, Int>>()
+    private val returnFromLink = object : androidx.activity.OnBackPressedCallback(false) {
+        override fun handleOnBackPressed() {
+            val (index, offset) = linkHistory.removeLast()
+            isEnabled = linkHistory.isNotEmpty()
+            showChapter(index, offset)
+        }
+    }
 
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        savedInstanceState?.getIntArray("link_history")?.toList()?.chunked(2)?.forEach { (index, offset) ->
+            linkHistory.addLast(index to offset)
+        }
+        returnFromLink.isEnabled = linkHistory.isNotEmpty()
+        onBackPressedDispatcher.addCallback(this, returnFromLink)
         val root = FrameLayout(this)
         ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
@@ -136,7 +185,7 @@ class ReaderActivity : ComponentActivity(), ReaderPanelHost {
                 contentDescription = label; setImageResource(icon); background = null
                 setPadding(dp(12), dp(12), dp(12), dp(12)); setOnClickListener { run() }
             }.also { addView(it, LinearLayout.LayoutParams(dp(48), dp(48))) }
-            notesButton = action("Footnotes", R.drawable.ic_file_text) { openPanel(ReaderPanel.Footnotes) }
+            notesButton = action("Links and Footnotes", R.drawable.ic_file_text) { openPanel(ReaderPanel.Footnotes) }
             bookmarkButton = action("Bookmark Page", R.drawable.ic_bookmark) { toggleBookmark() }
         })
         bottomControls = LinearLayout(this).apply {
@@ -166,7 +215,7 @@ class ReaderActivity : ComponentActivity(), ReaderPanelHost {
         status = TextView(this).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END; setPadding(16, 4, 16, 4); text = "Opening book…" }
         controls.addView(status)
         text = TextView(this).apply {
-            // Disable link activation: EPUB content must never launch remote resources; footnotes open from Chapters.
+            // Internal links are handled by the reader's gesture detector.
             linksClickable = false
             // Long press selects text with native handles; the toolbar offers the firmware's Look Up, Clip and Bookmark.
             setTextIsSelectable(true)
@@ -238,10 +287,12 @@ class ReaderActivity : ComponentActivity(), ReaderPanelHost {
         }
         lifecycleScope.launch {
             try {
-                val opened = withContext(Dispatchers.IO) {
+                val (opened, ids) = withContext(Dispatchers.IO) {
                     val path = intent.getStringExtra("book_path") ?: error("No book selected")
-                    EpubBook(File(path))
+                    val file = File(path)
+                    EpubBook(file) to SyncRepository.bookServiceIds(file)
                 }
+                serviceIds = ids
                 book = opened
                 key = opened.file.canonicalPath
                 title = opened.title
@@ -267,6 +318,28 @@ class ReaderActivity : ComponentActivity(), ReaderPanelHost {
                             fraction: Double? = null, visible: Int? = null, save: Boolean = true, then: (() -> Unit)? = null) {
         val current = book ?: return
         if (index !in current.chapters.indices) return
+        fun remoteOffset(progress: SyncRepository.RemoteProgress): Int =
+            positionMap?.offset(progress.locator) ?: if (progress.locator.startsWith("crosspoint-launcher:")) offset
+            else ((progress.percentage * current.chapters.size - index).coerceIn(0.0, 1.0) * text.length()).toInt()
+
+        fun saveRestored(progress: SyncRepository.RemoteProgress) {
+            lastQueuedAt = progress.timestamp
+            val at = currentOffset()
+            prefs.edit().putInt("$key.chapter", chapter).putInt("$key.offset", at)
+                .putInt("$key.visible", positionMap?.sourceOffset(at) ?: -1).putInt("$key.pages", pages.size)
+                .putBoolean("$key.finished", finished).putLong("$key.at", progress.timestamp).apply()
+            toast("Position Restored")
+        }
+
+        // Opening a book and pulling progress often complete together. Its current chapter is already laid out.
+        if (remote != null && chapter == index && !loadFailed && text.length() > 0) {
+            finished = complete
+            status.text = if (finished) "Book finished" else "Chapter ${chapter + 1} of ${current.chapters.size}"
+            anchor = remoteOffset(remote)
+            restoreOffset(requireNotNull(anchor)) { updateFooter(); saveRestored(remote) }
+            return
+        }
+        pauseReadingTime()
         if (remote == null && save) savePosition()
         anchor = null // Navigation starts fresh; restyle() re-sets the anchor it relayouts around.
         pages = IntArray(0) // The old page table indexes lines of the outgoing text.
@@ -292,27 +365,32 @@ class ReaderActivity : ComponentActivity(), ReaderPanelHost {
                 chapterIds = ids
                 pageBreaks = breaks
                 ReaderCss.measure(content, text.paint)
+                // Accessibility and native text actions must use the same in-book navigation as touch.
+                for (link in content.getSpans(0, content.length, URLSpan::class.java)) {
+                    val start = content.getSpanStart(link)
+                    val end = content.getSpanEnd(link)
+                    content.removeSpan(link)
+                    if (linkTarget(link.url) != null) content.setSpan(object : URLSpan(link.url) {
+                        override fun onClick(widget: View) { followLink(url) }
+                    }, start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                }
                 text.setText(content, TextView.BufferType.SPANNABLE)
                 applyHighlights()
                 status.text = if (finished) "Book finished" else "Chapter ${chapter + 1} of ${current.chapters.size}"
                 val restoredOffset = if (fraction != null) (fraction * content.length).toInt()
                     else if (visible != null && remote == null) mapping?.renderedOffset(visible) ?: offset
-                    else if (remote == null) offset else {
-                    mapping?.offset(remote.locator) ?: if (remote.locator.startsWith("crosspoint-launcher:")) offset
-                    else ((remote.percentage * current.chapters.size - index).coerceIn(0.0, 1.0) * content.length).toInt()
-                }
+                    else if (remote == null) offset else remoteOffset(remote)
                 battery = batteryLevel()
                 restoreOffset(restoredOffset) {
                     ready = true
+                    bookmarks().filter { !it.has("xpath") && it.optInt("chapter") == chapter }.forEach {
+                        addBookmarkAnchor(it)
+                        if (it.has("xpath")) bookmarkStore.put(it)
+                    }
+                    resumeReadingTime()
                     updateFooter()
                     then?.invoke()
-                    if (remote != null) {
-                        lastQueuedAt = remote.timestamp
-                        prefs.edit().putInt("$key.chapter", chapter).putInt("$key.offset", currentOffset())
-                            .putInt("$key.visible", positionMap?.sourceOffset(currentOffset()) ?: -1).putInt("$key.pages", pages.size)
-                            .putBoolean("$key.finished", finished).putLong("$key.at", remote.timestamp).apply()
-                        android.widget.Toast.makeText(this@ReaderActivity, "Position Restored", android.widget.Toast.LENGTH_SHORT).show()
-                    }
+                    if (remote != null) saveRestored(remote)
                 }
             } catch (e: CancellationException) { throw e
             } catch (e: Exception) { showError(e) }
@@ -406,12 +484,11 @@ class ReaderActivity : ComponentActivity(), ReaderPanelHost {
 
     private fun bookmarkAt(offset: Int) {
         if (!ready) return
-        val list = bookmarks()
-        if (list.none { it.optInt("chapter") == chapter && it.optInt("offset") == offset }) {
-            list += JSONObject().put("chapter", chapter).put("offset", offset).put("percent", bookPercent())
-                .put("text", text.text.subSequence(offset, (offset + 80).coerceAtMost(text.length())).toString().replace(Regex("\\s+"), " ").trim())
-            prefs.edit().putString("$key.bookmarks", JSONArray(list.sortedWith(compareBy({ it.optInt("chapter") }, { it.optInt("offset") }))).toString()).apply()
-        }
+        val item = JSONObject().put("chapter", chapter).put("offset", offset)
+            .put("percent", bookPercent()).put("percentage", bookFraction())
+            .put("text", text.text.subSequence(offset, (offset + 80).coerceAtMost(text.length())).toString().trim())
+        addBookmarkAnchor(item)
+        bookmarkStore.put(item)
         toast("Bookmark added")
         updateFooter(); refreshHeaderActions()
     }
@@ -546,13 +623,32 @@ class ReaderActivity : ComponentActivity(), ReaderPanelHost {
         if (layout == null || height <= 0 || layout.lineCount == 0) { pages = IntArray(0); return }
         val content = text.text
         val breakLines = pageBreaks.filter { it in 1 until content.length }.map { layout.getLineForOffset(it) }.toHashSet()
+        val avoidBreak = BooleanArray(layout.lineCount)
+        // Keep two lines of a split paragraph on each side of a page boundary.
+        for (line in 1 until layout.lineCount) {
+            val offset = layout.getLineStart(line)
+            if (offset == 0 || content[offset - 1] == '\n') continue
+            val previous = layout.getLineStart(line - 1)
+            val end = layout.getLineEnd(line)
+            avoidBreak[line] = previous == 0 || content[previous - 1] == '\n' ||
+                end == content.length || content[end - 1] == '\n'
+        }
+        (content as? Spanned)?.let { spans ->
+            for (heading in spans.getSpans(0, spans.length, ChapterBuilder.Heading::class.java)) {
+                val firstLine = layout.getLineForOffset(spans.getSpanStart(heading))
+                val lastLine = layout.getLineForOffset(spans.getSpanEnd(heading) - 1)
+                for (line in firstLine + 1..minOf(lastLine + 1, avoidBreak.lastIndex)) avoidBreak[line] = true
+            }
+        }
         val result = ArrayList<Int>()
         var first = 0
         while (first < layout.lineCount) {
             result += first
             var last = first
             while (last + 1 < layout.lineCount && last + 1 !in breakLines && layout.getLineBottom(last + 1) - layout.getLineTop(first) <= height) last++
-            first = last + 1
+            val next = last + 1
+            first = if (next >= layout.lineCount || next in breakLines) next else
+                (next downTo first + 1).firstOrNull { !avoidBreak[it] } ?: next
         }
         pages = result.toIntArray()
     }
@@ -604,7 +700,9 @@ class ReaderActivity : ComponentActivity(), ReaderPanelHost {
     }
 
     private fun restoreOffset(offset: Int, done: () -> Unit = {}) {
+        val content = text.text
         afterLayout {
+            if (content !== text.text) return@afterLayout
             paginate()
             if (paged) {
                 val layout = text.layout!!
@@ -635,7 +733,14 @@ class ReaderActivity : ComponentActivity(), ReaderPanelHost {
             // While text is selected, touches belong to the selection handles and toolbar.
             if (event.actionMasked == MotionEvent.ACTION_DOWN) { selecting = text.hasSelection(); if (continuous) anchor = null }
             if (!selecting) {
-                gestures.onTouchEvent(event)
+                val handled = gestures.onTouchEvent(event)
+                if (handled && event.actionMasked == MotionEvent.ACTION_UP && !text.hasSelection()) {
+                    // The reader owns taps. End the native gesture without a second click or text selection.
+                    val cancel = MotionEvent.obtain(event).apply { action = MotionEvent.ACTION_CANCEL }
+                    super.dispatchTouchEvent(cancel)
+                    cancel.recycle()
+                    return true
+                }
                 when (event.actionMasked) {
                     MotionEvent.ACTION_DOWN -> { downX = event.x; downY = event.y; atTop = !canScrollVertically(-1); atBottom = !canScrollVertically(1) }
                     MotionEvent.ACTION_UP -> if (!text.hasSelection()) swiped(event.x - downX, event.y - downY, downY, atTop, atBottom)
@@ -658,9 +763,16 @@ class ReaderActivity : ComponentActivity(), ReaderPanelHost {
     private val gestures by lazy {
         GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
             override fun onDown(event: MotionEvent) = true
-            override fun onSingleTapUp(event: MotionEvent): Boolean { tap(event.x); return true }
+            override fun onSingleTapUp(event: MotionEvent): Boolean {
+                if (controls.visibility != View.VISIBLE && settings.on(S.TOUCH_CONTROLS)) {
+                    val link = linkAt(event.x, event.y)
+                    if (link != null && followLink(link)) return true
+                }
+                tap(event.x)
+                return true
+            }
             override fun onLongPress(event: MotionEvent) { removeClippingAt(event) }
-        })
+        }).apply { setOnDoubleTapListener(null) }
     }
 
     private fun taps(gesture: Int) = gesture == S.TAP_AND_SWIPE || gesture == S.TAP_ONLY || gesture == S.INVERTED_TAP
@@ -708,7 +820,8 @@ class ReaderActivity : ComponentActivity(), ReaderPanelHost {
         val density = resources.displayMetrics.density
         text.typeface = settings.typeface(this)
         text.textSize = settings[S.FONT_SIZE].toFloat()
-        text.setLineSpacing(0f, settings.lineMultiplier())
+        val targetHeight = Math.round(text.textSize * (100 + settings[S.LINE_SPACING]) / 100f)
+        text.setLineSpacing((targetHeight - text.paint.getFontMetricsInt(null)).toFloat(), 1f)
         // ponytail: Android justification undershoots the right margin when letter spacing is set (span or view
         // property alike); character spacing still applies, justified lines may end a little short.
         text.letterSpacing = settings[S.CHARACTER_SPACING] * 0.025f
@@ -796,7 +909,9 @@ class ReaderActivity : ComponentActivity(), ReaderPanelHost {
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 
     private fun openPanel(next: ReaderPanel?) {
+        pauseReadingTime()
         panel.value = next
+        resumeReadingTime()
         panelHost.visibility = if (next == null) View.GONE else View.VISIBLE
         if (next != null) showControls(false)
     }
@@ -811,8 +926,13 @@ class ReaderActivity : ComponentActivity(), ReaderPanelHost {
     }
 
     // --- ReaderPanelHost ---
+    override val bookmarkVersion = androidx.compose.runtime.mutableIntStateOf(0)
     override val readerSettings get() = settings
-    override fun syncPosition() = synchronizePosition(manual = true)
+    override fun syncPosition() {
+        finishReadingSession()
+        resumeReadingTime()
+        synchronizePosition(manual = true)
+    }
     override var autoTurnIndex: Int
         get() = autoTurn
         set(value) { autoTurn = value; startAutoTurn() }
@@ -834,11 +954,28 @@ class ReaderActivity : ComponentActivity(), ReaderPanelHost {
         chapterIds[fragment]?.let { restoreOffset(it) { updateFooter() } }
     }
     override fun bookmarkList(): List<JSONObject> = bookmarks()
-    override fun openBookmark(bookmark: JSONObject) = showChapter(bookmark.optInt("chapter"), bookmark.optInt("offset"))
-    override fun deleteBookmark(bookmark: JSONObject) {
-        val list = bookmarks().filterNot { it.optInt("chapter") == bookmark.optInt("chapter") && it.optInt("offset") == bookmark.optInt("offset") }
-        prefs.edit().putString("$key.bookmarks", JSONArray(list).toString()).apply()
-        updateFooter()
+    override fun openBookmark(bookmark: JSONObject) = showChapter(bookmark.optInt("chapter")) {
+        restoreOffset(bookmarkOffset(bookmark)) { updateFooter() }
+    }
+    override fun editBookmark(bookmark: JSONObject, refresh: () -> Unit) {
+        val input = android.widget.EditText(this).apply {
+            setSingleLine()
+            setText(bookmark.optString("name"))
+            hint = "Bookmark name"
+        }
+        AlertDialog.Builder(this).setTitle("Edit bookmark").setView(input)
+            .setNegativeButton("Cancel", null)
+            .setNeutralButton("Delete") { _, _ ->
+                bookmarkStore.change(bookmark, null)
+                updateFooter()
+                refresh()
+            }.setPositiveButton("Save") { _, _ ->
+                val name = input.text.toString().trim()
+                if (name.toByteArray().size <= 128) {
+                    bookmarkStore.change(bookmark, name)
+                    refresh()
+                } else toast("Bookmark names can be up to 128 UTF-8 bytes")
+            }.show()
     }
     override fun bookPercent() = (bookFraction() * 100).toInt()
     override fun goToPercent(percent: Int) {
@@ -852,9 +989,59 @@ class ReaderActivity : ComponentActivity(), ReaderPanelHost {
         val content = text.text as? Spanned ?: return emptyList()
         val range = visibleRange()
         if (range.isEmpty()) return emptyList()
-        return content.getSpans(range.first, range.last + 1, URLSpan::class.java).filter { !it.url.contains(':') }.map { link ->
+        return content.getSpans(range.first, range.last + 1, URLSpan::class.java).filter { linkTarget(it.url) != null }.map { link ->
             content.subSequence(content.getSpanStart(link), content.getSpanEnd(link)).toString().trim().ifEmpty { link.url } to link.url
         }
+    }
+    private fun linkTarget(href: String): Pair<Int, String>? {
+        val current = book ?: return null
+        if (href.isBlank()) return null
+        return runCatching {
+            val uri = java.net.URI(href.replace(" ", "%20"))
+            val index = if (href.startsWith("#")) chapter else current.chapters.indexOf(EpubBook.resolve(current.chapters[chapter], href))
+            if (index < 0) null else index to uri.fragment.orEmpty()
+        }.getOrNull()
+    }
+
+    private fun linkAt(x: Float, y: Float): String? {
+        if (!ready || paged && (y < text.paddingTop || y >= scroll.height - mask.layoutParams.height)) return null
+        val layout = text.layout ?: return null
+        val localY = y.toInt() + scroll.scrollY - text.paddingTop
+        if (localY !in 0 until layout.height) return null
+        val line = layout.getLineForVertical(localY)
+        val localX = x - text.paddingLeft
+        if (localX < layout.getLineLeft(line) || localX >= layout.getLineRight(line)) return null
+        val content = text.text as? Spanned ?: return null
+        val offset = layout.getOffsetForHorizontal(line, localX)
+        return content.getSpans(offset, offset, URLSpan::class.java).firstOrNull { span ->
+            val path = android.graphics.Path()
+            layout.getSelectionPath(content.getSpanStart(span), content.getSpanEnd(span), path)
+            android.graphics.Region().apply {
+                setPath(path, android.graphics.Region(0, layout.getLineTop(line), layout.width, layout.getLineBottom(line)))
+            }.contains(localX.toInt(), localY)
+        }?.url
+    }
+
+    override fun followLink(href: String): Boolean {
+        if (!ready) return false
+        val (index, fragment) = linkTarget(href) ?: return false
+        val origin = chapter to currentOffset()
+        fun land() {
+            val offset = if (fragment.isEmpty()) 0 else chapterIds[fragment]
+            if (offset == null) {
+                toast("Link target not found")
+                if (index != origin.first) showChapter(origin.first, origin.second)
+                return
+            }
+            if (linkHistory.size == 64) linkHistory.removeFirst()
+            linkHistory.addLast(origin)
+            returnFromLink.isEnabled = true
+            anchor = offset
+            restoreOffset(offset) { updateFooter() }
+        }
+        openPanel(null)
+        if (index == chapter) land() else showChapter(index, then = ::land)
+        return true
     }
     override suspend fun footnoteText(href: String): String? {
         val current = book ?: return null
@@ -910,28 +1097,38 @@ class ReaderActivity : ComponentActivity(), ReaderPanelHost {
         return start until end.coerceAtLeast(start)
     }
 
-    private fun bookmarks(): MutableList<JSONObject> = runCatching {
-        JSONArray(prefs.getString("$key.bookmarks", "[]")).let { array -> MutableList(array.length()) { array.getJSONObject(it) } }
-    }.getOrDefault(mutableListOf())
+    private val bookmarkStore by lazy { ReaderBookmarks(prefs, key, requireNotNull(book).spineIndices) }
+    private fun bookmarks() = bookmarkStore.items()
+
+    private fun addBookmarkAnchor(item: JSONObject) {
+        val offset = item.optInt("offset")
+        val path = positionMap?.xpath(offset)?.takeIf { it.toByteArray().size <= 512 } ?: return
+        item.put("xpath", path).put("id", ReaderBookmarks.idFor(path))
+            .put("summary", item.optString("text").take(80)).put("name", item.optString("name"))
+            .put("si", book!!.spineIndices[chapter]).put("pc", pages.size)
+            .put("pp", if (paged) (pages.indexOfLast { it <= text.layout.getLineForOffset(offset.coerceIn(0, text.length())) }).coerceAtLeast(0) else 0)
+            .put("percentage", item.optDouble("percentage", item.optInt("percent") / 100.0))
+        positionMap?.sourceOffset(offset)?.let { item.put("vo", it) }
+    }
+
+    private fun bookmarkOffset(item: JSONObject): Int =
+        item.optString("xpath").takeIf(String::isNotEmpty)?.let { positionMap?.offset(it) }
+            ?: item.optInt("vo", -1).takeIf { it >= 0 }?.let { positionMap?.renderedOffset(it) }
+            ?: item.optInt("offset")
 
     private fun pageBookmark(): JSONObject? = if (!ready || key.isEmpty()) null else visibleRange().let { range ->
-        bookmarks().firstOrNull { it.optInt("chapter") == chapter && it.optInt("offset") in range }
+        bookmarks().firstOrNull { it.optInt("chapter") == chapter && bookmarkOffset(it) in range }
     }
 
     private fun toggleBookmark() {
         if (!ready) return
-        val list = bookmarks()
         val existing = pageBookmark()
-        if (existing != null) list.removeAll { it.optInt("chapter") == chapter && it.optInt("offset") == existing.optInt("offset") }
-        else {
-            val offset = currentOffset()
-            list += JSONObject().put("chapter", chapter).put("offset", offset).put("percent", (bookFraction() * 100).toInt())
-                .put("text", text.text.subSequence(offset, (offset + 80).coerceAtMost(text.length())).toString().replace(Regex("\\s+"), " ").trim())
+        if (existing == null) bookmarkAt(currentOffset()) else {
+            bookmarkStore.change(existing, null)
+            toast("Bookmark removed")
+            updateFooter()
+            refreshHeaderActions()
         }
-        prefs.edit().putString("$key.bookmarks", JSONArray(list.sortedWith(compareBy({ it.optInt("chapter") }, { it.optInt("offset") }))).toString()).apply()
-        toast(if (existing != null) "Bookmark removed" else "Bookmark added")
-        updateFooter()
-        refreshHeaderActions()
     }
 
     private fun savePosition(force: Boolean = false) {
@@ -947,14 +1144,25 @@ class ReaderActivity : ComponentActivity(), ReaderPanelHost {
         val fraction = if (finished) 1.0 else (chapter + offset.toDouble() / text.length().coerceAtLeast(1)) / current.chapters.size
         if (at > lastQueuedAt && accountScope == sync.accountScope) document?.let {
             val locator = positionMap?.xpath(offset)?.takeIf { path -> path.length <= 4096 } ?: "crosspoint-launcher:$chapter:$offset"
-            sync.queueProgress(it, current.title, current.author, current.file.name, chapter, offset, fraction, locator, at)
+            sync.queueProgress(it, current.title, current.author, current.file.name, chapter, offset, fraction, locator, at, current.language, serviceIds)
             lastQueuedAt = at
         }
     }
 
     private fun synchronizePosition(manual: Boolean = false) {
         val current = book ?: return
-        if (syncJob?.isActive == true) return
+        val running = syncJob
+        if (running?.isActive == true) {
+            if (manual && !manualSyncQueued) {
+                manualSyncQueued = true
+                lifecycleScope.launch {
+                    running.join()
+                    manualSyncQueued = false
+                    synchronizePosition(manual = true)
+                }
+            }
+            return
+        }
         if (!sync.connected) {
             if (manual) android.widget.Toast.makeText(this, "Log in to CrossPoint Sync in Settings", android.widget.Toast.LENGTH_LONG).show()
             return
@@ -1010,6 +1218,15 @@ class ReaderActivity : ComponentActivity(), ReaderPanelHost {
                     if (manual) android.widget.Toast.makeText(this@ReaderActivity, "Reading position synced", android.widget.Toast.LENGTH_SHORT).show()
                     syncClippingsInBackground(manual)
                 }
+                if (manual && account != null) {
+                    try {
+                        withContext(Dispatchers.IO) { sync.syncReaderData(id, bookmarkStore, account) }
+                    } catch (e: CancellationException) { throw e
+                    } catch (e: Exception) { toast("Bookmarks and reading time will retry on the next sync") }
+                    updateFooter()
+                    refreshHeaderActions()
+                    bookmarkVersion.intValue++
+                }
             } catch (e: CancellationException) { throw e
             } catch (e: Exception) {
                 // Keep the local book usable offline. A later resume or Sync tap retries the pull.
@@ -1021,6 +1238,8 @@ class ReaderActivity : ComponentActivity(), ReaderPanelHost {
 
     override fun onResume() {
         super.onResume()
+        foreground = true
+        resumeReadingTime()
         synchronizePosition()
         checkpointJob?.cancel()
         checkpointJob = lifecycleScope.launch {
@@ -1038,6 +1257,8 @@ class ReaderActivity : ComponentActivity(), ReaderPanelHost {
         startAutoTurn()
     }
     override fun onPause() {
+        foreground = false
+        finishReadingSession()
         checkpointJob?.cancel()
         autoTurnJob?.cancel()
         savePosition()
@@ -1047,12 +1268,13 @@ class ReaderActivity : ComponentActivity(), ReaderPanelHost {
             val offset = currentOffset()
             val fraction = if (finished) 1.0 else (chapter + offset.toDouble() / text.length().coerceAtLeast(1)) / current.chapters.size
             SyncRepository.queueBookInBackground(applicationContext, Book(key, current.title, current.author, null, current.file.lastModified()),
-                chapter, offset, fraction, positionMap?.xpath(offset)?.takeIf { it.length <= 4096 } ?: "crosspoint-launcher:$chapter:$offset", prefs.getLong("$key.at", 0), account)
+                chapter, offset, fraction, positionMap?.xpath(offset)?.takeIf { it.length <= 4096 } ?: "crosspoint-launcher:$chapter:$offset", prefs.getLong("$key.at", 0), account, current.language, serviceIds)
         }
         SyncRepository.flushInBackground(applicationContext)
         super.onPause()
     }
     override fun onSaveInstanceState(outState: Bundle) {
+        outState.putIntArray("link_history", linkHistory.flatMap { listOf(it.first, it.second) }.toIntArray())
         if (ready) {
             outState.putInt("chapter", chapter); outState.putInt("offset", currentOffset()); outState.putBoolean("finished", finished)
             positionMap?.sourceOffset(anchor ?: currentOffset())?.let { outState.putInt("visible", it) }

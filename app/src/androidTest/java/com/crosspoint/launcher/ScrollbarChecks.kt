@@ -38,7 +38,9 @@ object ScrollbarChecks {
         try {
             test.runOnMainSync { screen.setContent {
                 CrossPointTheme(AppearanceMode.LIGHT) {
-                    Box(Modifier.fillMaxSize().background(Color.White).padding(20.dp)) {
+                    // Keep the sampled pixels clear of the S4's system status overlay.
+                    Box(Modifier.fillMaxSize().background(Color.White).padding(20.dp),
+                        contentAlignment = androidx.compose.ui.Alignment.Center) {
                         val area = Modifier.fillMaxWidth().height(240.dp).onGloballyPositioned { bounds = it.boundsInWindow() }
                         if (lazy.value) ScrollList(area, state = list) {
                             items(rows.intValue) { BodyText("Row $it", modifier = Modifier.height(48.dp)) }

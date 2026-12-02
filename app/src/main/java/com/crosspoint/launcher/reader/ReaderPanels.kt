@@ -60,10 +60,12 @@ interface ReaderPanelHost {
     fun openChapter(index: Int, fragment: String = "")
     fun bookmarkList(): List<JSONObject>
     fun openBookmark(bookmark: JSONObject)
-    fun deleteBookmark(bookmark: JSONObject)
+    val bookmarkVersion: androidx.compose.runtime.IntState
+    fun editBookmark(bookmark: JSONObject, refresh: () -> Unit)
     fun bookPercent(): Int
     fun goToPercent(percent: Int)
     fun pageFootnotes(): List<Pair<String, String>>
+    fun followLink(href: String): Boolean
     suspend fun footnoteText(href: String): String?
     val batteryPercent: Int?
     fun clippingList(): List<JSONObject>
@@ -91,8 +93,8 @@ sealed class ReaderPanel(val title: String, val parent: ReaderPanel?) {
     class Contents(val tab: Int = 0) : ReaderPanel("Chapters", null)
     class Clipping(val item: JSONObject) : ReaderPanel(item.optString("chapter").ifBlank { "Clipping" }, Contents(2))
     class Definition(val word: String, val entry: StarDict.Entry?) : ReaderPanel(word, null)
-    object Footnotes : ReaderPanel("Footnotes", null)
-    class Note(title: String, val text: String) : ReaderPanel(title, Footnotes)
+    object Footnotes : ReaderPanel("Links and Footnotes", null)
+    class Note(title: String, val text: String, val href: String) : ReaderPanel(title, Footnotes)
     class Choice(title: String, val labels: List<String>, parent: ReaderPanel, val selected: () -> Int, val pick: (Int) -> Unit) :
         ReaderPanel(title, parent)
 }
@@ -218,6 +220,7 @@ fun ReaderPanelScreen(host: ReaderPanelHost, panel: ReaderPanel, navigate: (Read
                     }
                 } else {
                     version
+                    host.bookmarkVersion.intValue
                     val bookmarks = host.bookmarkList()
                     if (bookmarks.isEmpty()) item {
                         BodyText("No bookmarks yet. Use the bookmark button at the top of the page.", muted = true, size = 14, maxLines = Int.MAX_VALUE,
@@ -225,18 +228,18 @@ fun ReaderPanelScreen(host: ReaderPanelHost, panel: ReaderPanel, navigate: (Read
                     } else {
                         items(bookmarks) { bookmark ->
                             Pressable(onClick = { host.openBookmark(bookmark); navigate(null) },
-                                onLongClick = { host.deleteBookmark(bookmark); version++ }, modifier = Modifier.fillMaxWidth()) {
+                                onLongClick = { host.editBookmark(bookmark) { version++ } }, modifier = Modifier.fillMaxWidth()) {
                                 Row(Modifier.fillMaxWidth().padding(vertical = 10.dp, horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                                     LucideIcon("bookmark", Modifier.size(22.dp))
                                     Spacer(Modifier.width(14.dp))
                                     Column(Modifier.weight(1f)) {
-                                        BodyText(bookmark.optString("text"), weight = FontWeight.SemiBold, size = 16, maxLines = Int.MAX_VALUE)
+                                        BodyText(bookmark.optString("name").ifBlank { bookmark.optString("text") }, weight = FontWeight.SemiBold, size = 16, maxLines = Int.MAX_VALUE)
                                         BodyText("${bookmark.optInt("percent")}%", muted = true, size = 12)
                                     }
                                 }
                             }
                         }
-                        item { BodyText("Long-press a bookmark to delete it.", muted = true, size = 12, modifier = Modifier.padding(vertical = 12.dp)) }
+                        item { BodyText("Long-press a bookmark to rename or delete it.", muted = true, size = 12, modifier = Modifier.padding(vertical = 12.dp)) }
                     }
                 }
                 ReaderPanel.Footnotes -> {
@@ -286,7 +289,10 @@ fun ReaderPanelScreen(host: ReaderPanelHost, panel: ReaderPanel, navigate: (Read
                     }
                     item { ActionRow("Look Up in Dictionary App", "Translators and installed dictionaries", "search") { host.openDictionaryApp(panel.word) } }
                 }
-                is ReaderPanel.Note -> item { BodyText(panel.text, size = 16, maxLines = Int.MAX_VALUE, modifier = Modifier.padding(vertical = 16.dp)) }
+                is ReaderPanel.Note -> {
+                    item { BodyText(panel.text, size = 16, maxLines = Int.MAX_VALUE, modifier = Modifier.padding(vertical = 16.dp)) }
+                    item { ActionRow("Go to Passage", "", "book_open") { host.followLink(panel.href) } }
+                }
 
             }
         }
@@ -373,7 +379,7 @@ private fun FootnoteRow(host: ReaderPanelHost, label: String, href: String, navi
     val scope = rememberCoroutineScope()
     var missing by remember { mutableStateOf(false) }
     ActionRow(label, if (missing) "Footnote not found" else "", "file_text") {
-        scope.launch { host.footnoteText(href)?.let { navigate(ReaderPanel.Note(label, it)) } ?: run { missing = true } }
+        scope.launch { host.footnoteText(href)?.let { navigate(ReaderPanel.Note(label, it, href)) } ?: run { missing = !host.followLink(href) } }
     }
 }
 

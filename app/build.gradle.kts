@@ -18,7 +18,7 @@ android {
         versionName = rootProject.file("VERSION").readText().trim()
     }
 
-    // Release key lives outside the repo; scripts/release.sh exports these from the macOS Keychain.
+    // scripts/with-release-key.sh supplies these only for the signing build.
     val releaseKeystore = System.getenv("CROSSPOINT_KEYSTORE")?.let(::file)
     signingConfigs {
         if (releaseKeystore != null) create("release") {
