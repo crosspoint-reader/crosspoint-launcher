@@ -29,8 +29,21 @@
       <p class="small">Released <time datetime="2026-12-02">2 December 2026</time></p>
       <h3>New</h3>
       <ul class="features">
-        <li>Enhance sync stats and add bookmarks support.</li>
-        <li>Add rooted S4 wallpaper support and sleep screen browser.</li>
+        <li>Bookmarks in the reader. Long-press a bookmark to rename or delete it, and sync bookmarks with your CrossPoint Sync account using the reader&#x27;s Sync button.</li>
+        <li>Publisher Fonts: with Book&#x27;s Embedded Style on, the reader can use the fonts embedded in an EPUB. Ignore Body Font keeps your chosen body font and still uses the publisher&#x27;s specialty fonts.</li>
+        <li>A Links and Footnotes panel in the reader, with note previews.</li>
+        <li>Sleep and power-off images on the Xteink S4: pick a picture in Settings → Appearance, then select it in the S4&#x27;s Wallpaper app.</li>
+        <li>On a rooted Xteink S4, Set both wallpapers with root applies one image to the sleep and power-off screens in a single step.</li>
+        <li>Use current book cover: the sleep image can follow the book shown on Home, whether it is a local EPUB or your current Kindle or Libby book.</li>
+        <li>Find a book cover: enter a title, and optionally an author, to fetch a cover when Kindle or Libby does not provide one.</li>
+        <li>A built-in image browser for choosing a sleep image on devices that have no system image picker.</li>
+      </ul>
+      <h3>Improved</h3>
+      <ul class="features">
+        <li>Reading stats now use your sync account&#x27;s overview for totals and streaks, and the timeline includes books that only appear in your history.</li>
+        <li>Line Spacing is now set as extra space relative to the font size, from 0% to +75%. Existing settings are converted on upgrade.</li>
+        <li>The reader saves your position on the device every 30 seconds and uploads it every five minutes and when you pause, and manual Sync uploads queued reading sessions.</li>
+        <li>Missing covers and book details are looked up from metadata.dev by ISBN or by title and author.</li>
       </ul>
     </section>
     <section id="v1.5.4" aria-labelledby="v1.5.4-title">
@@ -38,7 +51,12 @@
       <p class="small">Released <time datetime="2026-10-24">24 October 2026</time></p>
       <h3>Improved</h3>
       <ul class="features">
-        <li>Reader: find fonts and dictionaries by folder, keep place in any orientation.</li>
+        <li>Fonts and dictionaries are found automatically in their device folders or when sent with Wi-Fi transfer, so there is nothing to add by hand.</li>
+      </ul>
+      <h3>Fixed</h3>
+      <ul class="features">
+        <li>Fixed a crash when adding a font or dictionary on devices without a system file picker.</li>
+        <li>The reader now keeps your place when the orientation setting changes while a book is opening.</li>
       </ul>
     </section>
     <section id="v1.5.3" aria-labelledby="v1.5.3-title">
@@ -46,7 +64,7 @@
       <p class="small">Released <time datetime="2026-10-09">9 October 2026</time></p>
       <h3>Fixed</h3>
       <ul class="features">
-        <li>Fix e-ink ghosting by keeping overlay until app launch.</li>
+        <li>Fixed E Ink ghosting when opening an app from the home screen. The screen now refreshes and stays clear until the app appears.</li>
       </ul>
     </section>
     <section id="v1.5.2" aria-labelledby="v1.5.2-title">
@@ -54,7 +72,7 @@
       <p class="small">Released <time datetime="2026-10-09">9 October 2026</time></p>
       <h3>Improved</h3>
       <ul class="features">
-        <li>Reader: subpixel text positioning.</li>
+        <li>Sharper, more evenly spaced text in the reader, using subpixel text positioning.</li>
       </ul>
     </section>
     <section id="v1.5.1" aria-labelledby="v1.5.1-title">
@@ -62,7 +80,13 @@
       <p class="small">Released <time datetime="2026-10-09">9 October 2026</time></p>
       <h3>New</h3>
       <ul class="features">
-        <li>First release. Android e-ink launcher and EPUB reader: home themes, app drawer, OPDS browser, CrossPoint Sync, reader with dictionaries and fonts, e-ink dithering and refresh, device settings, onboarding, and a self-update channel (update-service).</li>
+        <li>First release of CrossPoint for Android: an E Ink launcher and EPUB reader in one app.</li>
+        <li>Home themes with book covers, an app drawer, and device settings.</li>
+        <li>A built-in EPUB reader with fonts and dictionaries.</li>
+        <li>An OPDS catalog browser for downloading books.</li>
+        <li>Optional CrossPoint Sync for reading positions.</li>
+        <li>E Ink dithering for covers and a screen refresh to clear ghosting.</li>
+        <li>Guided setup on first launch, and in-app updates.</li>
       </ul>
     </section>
   </main>

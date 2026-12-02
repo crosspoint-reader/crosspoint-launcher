@@ -1,0 +1,58 @@
+{
+  "1.6.0": {
+    "New": [
+      "Bookmarks in the reader. Long-press a bookmark to rename or delete it, and sync bookmarks with your CrossPoint Sync account using the reader's Sync button.",
+      "Publisher Fonts: with Book's Embedded Style on, the reader can use the fonts embedded in an EPUB. Ignore Body Font keeps your chosen body font and still uses the publisher's specialty fonts.",
+      "A Links and Footnotes panel in the reader, with note previews.",
+      "Sleep and power-off images on the Xteink S4: pick a picture in Settings → Appearance, then select it in the S4's Wallpaper app.",
+      "On a rooted Xteink S4, Set both wallpapers with root applies one image to the sleep and power-off screens in a single step.",
+      "Use current book cover: the sleep image can follow the book shown on Home, whether it is a local EPUB or your current Kindle or Libby book.",
+      "Find a book cover: enter a title, and optionally an author, to fetch a cover when Kindle or Libby does not provide one.",
+      "A built-in image browser for choosing a sleep image on devices that have no system image picker."
+    ],
+    "Improved": [
+      "Reading stats now use your sync account's overview for totals and streaks, and the timeline includes books that only appear in your history.",
+      "Line Spacing is now set as extra space relative to the font size, from 0% to +75%. Existing settings are converted on upgrade.",
+      "The reader saves your position on the device every 30 seconds and uploads it every five minutes and when you pause, and manual Sync uploads queued reading sessions.",
+      "Missing covers and book details are looked up from metadata.dev by ISBN or by title and author."
+    ],
+    "Fixed": []
+  },
+  "1.5.4": {
+    "New": [],
+    "Improved": [
+      "Fonts and dictionaries are found automatically in their device folders or when sent with Wi-Fi transfer, so there is nothing to add by hand."
+    ],
+    "Fixed": [
+      "Fixed a crash when adding a font or dictionary on devices without a system file picker.",
+      "The reader now keeps your place when the orientation setting changes while a book is opening."
+    ]
+  },
+  "1.5.3": {
+    "New": [],
+    "Improved": [],
+    "Fixed": [
+      "Fixed E Ink ghosting when opening an app from the home screen. The screen now refreshes and stays clear until the app appears."
+    ]
+  },
+  "1.5.2": {
+    "New": [],
+    "Improved": [
+      "Sharper, more evenly spaced text in the reader, using subpixel text positioning."
+    ],
+    "Fixed": []
+  },
+  "1.5.1": {
+    "New": [
+      "First release of CrossPoint for Android: an E Ink launcher and EPUB reader in one app.",
+      "Home themes with book covers, an app drawer, and device settings.",
+      "A built-in EPUB reader with fonts and dictionaries.",
+      "An OPDS catalog browser for downloading books.",
+      "Optional CrossPoint Sync for reading positions.",
+      "E Ink dithering for covers and a screen refresh to clear ghosting.",
+      "Guided setup on first launch, and in-app updates."
+    ],
+    "Improved": [],
+    "Fixed": []
+  }
+}

@@ -17,16 +17,23 @@ What appears:
     hides the commit.
   - fix: commits (or subjects starting with "Fix") are listed under Fixed, feat: or
     "Add..." under New, everything else under Improved.
+
+Hand-written notes: scripts/changelog-notes.json maps a version to
+{"New": [...], "Improved": [...], "Fixed": [...]}. A version listed there shows those
+notes and its commits are ignored. Add an entry before running release.sh to write a
+release's notes yourself; leave it out and the commits are used.
 """
 from datetime import date
 from html import escape
 from pathlib import Path
 import argparse
+import json
 import re
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
 PUBLIC = ROOT / 'update-service/public'
+NOTES = ROOT / 'scripts/changelog-notes.json'
 SITE = 'https://android.crosspointreader.com'
 RELEASE = re.compile(r'^Release (\d+\.\d+\.\d+)$')
 TYPED = re.compile(r'^(\w+)(\([^)]*\))?!?:\s+(.*)$')
@@ -93,9 +100,15 @@ def releases(pending=None):
                 current.append(item)
     if pending and not any(version == pending for version, _, _ in found):
         found.append((pending, date.today().isoformat(), current))
+    notes = json.loads(NOTES.read_text()) if NOTES.is_file() else {}
     result = []
     for version, day, items in reversed(found):
-        grouped = {group: [text for g, text in items if g == group] for group in GROUPS}
+        if version in notes:
+            unknown = set(notes[version]) - set(GROUPS)
+            assert not unknown, f'{NOTES.name}: unknown group {unknown} in {version}'
+            grouped = {group: list(notes[version].get(group, [])) for group in GROUPS}
+        else:
+            grouped = {group: [text for g, text in items if g == group] for group in GROUPS}
         result.append((version, day, grouped))
     return result
 
