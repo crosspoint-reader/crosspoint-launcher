@@ -107,7 +107,7 @@ class ExternalReadingRepository(private val context: Context, private val sync: 
 
         val asin = book.first
         val cached = cachedEnrichment("kindle:$asin")
-        val enriched = if (cached?.hasValidCover() == true || !isOnline()) {
+        val enriched = if (cached?.hasValidCover() == true || !sync.connected || !isOnline()) {
             cached
         } else {
             enrichFromSync("kindle:$asin") { sync.lookupKindle(asin) } ?: cached
@@ -147,7 +147,7 @@ class ExternalReadingRepository(private val context: Context, private val sync: 
     }
 
     private fun enrichFromSync(key: String, lookup: () -> com.crosspoint.launcher.model.Book?): EnrichedBook? {
-        if (!sync.connected || !isOnline()) return null
+        if (!isOnline()) return null
         val attempt = File(metadataCacheFile(key).path + ".attempt")
         if (attempt.exists() && System.currentTimeMillis() - attempt.lastModified() < 15 * 60_000) return null
         attempt.writeText("")

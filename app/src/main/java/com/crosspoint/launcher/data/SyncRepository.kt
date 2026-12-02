@@ -98,7 +98,8 @@ class SyncRepository(private val context: Context) {
         val match = matchingDocument(account, title, author) ?: return null
         val url = match.optString("cover_url").takeUnless { it.isEmpty() || it == "null" }
         val absolute = if (url?.startsWith("/api/v1/library/covers/") == true) account.getString("server") + url else url
-        return Book("", match.optString("title"), match.optString("author"), absolute?.let(::cover), 0)
+        val authorName = if (match.isNull("author")) "" else match.getString("author")
+        return Book("", match.optString("title"), authorName, absolute?.let(::cover), 0)
     }
 
     private fun matchingDocument(account: JSONObject, title: String, author: String): JSONObject? {
@@ -110,6 +111,9 @@ class SyncRepository(private val context: Context) {
         }
         return matches.singleOrNull()
     }
+
+    @Synchronized internal fun findWallpaperCover(title: String, author: String): Book? =
+        runCatching { lookup(title, author) }.getOrNull()?.takeIf { it.coverPath != null } ?: metadataLookup(title, author)
 
     @Synchronized fun lookupExternal(title: String, author: String = "", sourceId: String? = null): Book? {
         val account = account()

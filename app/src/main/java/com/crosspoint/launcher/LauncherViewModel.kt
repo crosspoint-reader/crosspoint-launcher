@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Environment
@@ -27,6 +28,14 @@ import com.crosspoint.launcher.model.ExternalReadingState
 import com.crosspoint.launcher.model.HomeMenuItem
 import com.crosspoint.launcher.model.LauncherIconStyle
 import com.crosspoint.launcher.model.ThemeType
+import com.crosspoint.launcher.model.SleepScreenMode
+import com.crosspoint.launcher.util.SleepScreen
+import com.crosspoint.launcher.util.S4Wallpaper
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -47,9 +56,14 @@ data class SystemState(
     val wifiConnected: Boolean = false
 )
 
+internal data class WallpaperAction(val busy: Boolean = false, val message: String? = null)
+
 class LauncherViewModel(app: Application) : AndroidViewModel(app) {
 
     private val settingsRepo = SettingsRepository(app)
+    private val wallpaperMutex = Mutex()
+    private val _wallpaperAction = MutableStateFlow(WallpaperAction())
+    internal val wallpaperAction = _wallpaperAction.asStateFlow()
     private val appRepo = AppRepository(app)
     val syncRepo = com.crosspoint.launcher.data.SyncRepository(app)
     private val externalReadingRepo = ExternalReadingRepository(app, syncRepo)
@@ -78,6 +92,8 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
     val books: StateFlow<List<Book>> = _books.asStateFlow()
 
     private val _externalReading = MutableStateFlow<ExternalReadingState?>(null)
+    private val _externalReadingRefresh = MutableStateFlow(0L)
+    val externalReadingRefresh = _externalReadingRefresh.asStateFlow()
     val externalReading: StateFlow<ExternalReadingState?> = _externalReading.asStateFlow()
 
     private val _booksLoading = MutableStateFlow(false)
@@ -179,6 +195,7 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
         if (externalJob?.isActive == true) return
         externalJob = viewModelScope.launch {
             _externalReading.value = externalReadingRepo.loadExternalReadingState()
+            _externalReadingRefresh.value += 1
         }
         scheduleKindleMetadataWarm()
     }
@@ -326,10 +343,95 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { settingsRepo.setShowLauncherWifi(v) }
     fun setDoubleTapRefresh(v: Boolean) =
         viewModelScope.launch { settingsRepo.setDoubleTapRefresh(v) }
-    fun setSleepScreenMode(mode: com.crosspoint.launcher.model.SleepScreenMode) =
-        viewModelScope.launch { settingsRepo.setSleepScreenMode(mode) }
-    fun setLastAppliedSleepCover(path: String) =
-        viewModelScope.launch { settingsRepo.setLastAppliedSleepCover(path) }
+    fun setSleepScreenMode(mode: SleepScreenMode) {
+        if (_wallpaperAction.value.busy) return
+        _wallpaperAction.value = WallpaperAction()
+        viewModelScope.launch { wallpaperMutex.withLock { settingsRepo.setSleepScreenMode(mode) } }
+    }
+
+    internal suspend fun updateBookWallpaper(title: String, path: String, deviceWallpaper: Boolean, root: Boolean): String? =
+        withContext(Dispatchers.IO) {
+            wallpaperMutex.withLock {
+                val prefs = settingsRepo.settings.first()
+                if (prefs.sleepScreenMode != SleepScreenMode.BOOK_COVER ||
+                    prefs.useRootWallpaper != root) return@withLock null
+                val cover = java.io.File(path)
+                if (!cover.isFile) return@withLock "No cover available for $title"
+                // Reinstall older S4 exports with the firmware's native orientation and file label.
+                val destination = if (deviceWallpaper && root) "s4-root-v3" else "$deviceWallpaper:$root"
+                val key = "$destination:$path:${cover.lastModified()}:${cover.length()}"
+                if ((!deviceWallpaper || root) && prefs.lastAppliedSleepCover == key) return@withLock null
+                val (ok, message) = deliverBookCover(title, cover, deviceWallpaper, root)
+                if (ok && (!deviceWallpaper || root)) settingsRepo.setLastAppliedSleepCover(key)
+                message
+            }
+        }
+
+    private fun deliverBookCover(title: String, cover: java.io.File, deviceWallpaper: Boolean, root: Boolean): Pair<Boolean, String> {
+        val context = getApplication<Application>()
+        return when {
+            deviceWallpaper && root -> {
+                val result = S4Wallpaper.apply(context, Uri.fromFile(cover))
+                (result == S4Wallpaper.Result.APPLIED) to result.message
+            }
+            deviceWallpaper -> {
+                val saved = SleepScreen.saveBookCover(context, title, cover)
+                saved to if (saved) "$title is in Pictures. Select it in device wallpaper settings."
+                    else "Could not save the cover for $title to Pictures."
+            }
+            else -> {
+                val applied = SleepScreen.applyCover(context, cover.path)
+                applied to if (applied) "Sleep cover set to $title" else "Could not set the cover for $title."
+            }
+        }
+    }
+
+    fun useBookCoverByTitle(title: String, author: String) = wallpaperAction("Looking for the cover…") {
+        val book = try { syncRepo.findWallpaperCover(title.trim(), author.trim()) }
+            catch (_: Exception) { return@wallpaperAction "Cover lookup failed. Check your connection and try again." }
+        val path = book?.coverPath ?: return@wallpaperAction "No matching cover. Check the title and add the author."
+        val deviceWallpaper = SleepScreen.deviceSettings(getApplication()) != null
+        val (ok, message) = deliverBookCover(book.title, java.io.File(path), deviceWallpaper, settingsRepo.settings.first().useRootWallpaper)
+        if (ok) settingsRepo.setSleepScreenMode(SleepScreenMode.CUSTOM)
+        message
+    }
+
+    fun setRootWallpaperEnabled(enabled: Boolean) = wallpaperAction(
+        if (enabled) "Waiting for root access…" else null
+    ) {
+        if (enabled) {
+            val result = S4Wallpaper.requestAccess(getApplication())
+            if (result != S4Wallpaper.Result.APPLIED) return@wallpaperAction result.message
+        }
+        settingsRepo.setUseRootWallpaper(enabled)
+        null
+    }
+
+    fun applyCustomWallpaper(uri: Uri) = wallpaperAction("Setting wallpaper…") {
+        val context = getApplication<Application>()
+        val message = if (SleepScreen.deviceSettings(context) != null) {
+            if (!settingsRepo.settings.first().useRootWallpaper) return@wallpaperAction null
+            val result = S4Wallpaper.apply(context, uri)
+            if (result == S4Wallpaper.Result.DENIED) settingsRepo.setUseRootWallpaper(false)
+            if (result != S4Wallpaper.Result.APPLIED) return@wallpaperAction result.message
+            result.message
+        } else {
+            if (!SleepScreen.applyUri(context, uri)) return@wallpaperAction "Could not set this image. Try another file."
+            "Sleep image set"
+        }
+        settingsRepo.setSleepScreenMode(SleepScreenMode.CUSTOM)
+        message
+    }
+
+    private fun wallpaperAction(message: String?, work: suspend () -> String?) {
+        if (_wallpaperAction.value.busy) return
+        _wallpaperAction.value = WallpaperAction(true, message)
+        viewModelScope.launch {
+            val feedback = try { withContext(Dispatchers.IO) { wallpaperMutex.withLock { work() } } }
+                catch (_: java.io.IOException) { "Could not save wallpaper settings." }
+            _wallpaperAction.value = WallpaperAction(message = feedback)
+        }
+    }
     fun setLauncherIconStyle(style: LauncherIconStyle) =
         viewModelScope.launch { settingsRepo.setLauncherIconStyle(style) }
     fun setAppIconOverride(appKey: String, icon: String?) =

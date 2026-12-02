@@ -26,6 +26,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -71,17 +72,18 @@ import java.io.File
 import com.crosspoint.launcher.util.Launching
 import com.crosspoint.launcher.util.DeviceSettings
 import com.crosspoint.launcher.util.SleepScreen
+import com.crosspoint.launcher.util.S4Wallpaper
 import com.crosspoint.launcher.model.SleepScreenMode
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
 
 @Composable
 fun SettingsScreen(
     vm: LauncherViewModel,
+    currentTitle: String?,
+    coverDescription: String,
     onOpenOpdsServers: () -> Unit,
     onPickWidget: () -> Unit,
     onClearWidget: () -> Unit,
@@ -117,16 +119,52 @@ fun SettingsScreen(
         return
     }
 
-    var category by remember { mutableStateOf<String?>(null) }
+    var category by rememberSaveable { mutableStateOf<String?>(null) }
     val storeInstalled = apps.any { it.packageName == AuroraInstaller.PACKAGE }
     val scope = rememberCoroutineScope()
-    val books by vm.books.collectAsState()
-    val recentBook = remember(books, settings.lastOpenedBookPath) {
-        books.firstOrNull { it.filePath == settings.lastOpenedBookPath } ?: books.maxByOrNull { it.lastModified }
+    val deviceSleepSettings = remember(context) { SleepScreen.deviceSettings(context) }
+    val supportsRootWallpaper = S4Wallpaper.isS4
+    val wallpaperAction by vm.wallpaperAction.collectAsState()
+    var findBookCover by rememberSaveable { mutableStateOf(false) }
+    if (findBookCover) {
+        var title by rememberSaveable { mutableStateOf("") }
+        var author by rememberSaveable { mutableStateOf("") }
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { findBookCover = false },
+            title = { BodyText("Use a book cover", size = 18) },
+            text = {
+                Column {
+                    androidx.compose.material3.OutlinedTextField(title, { title = it }, singleLine = true, label = { BodyText("Book title") })
+                    androidx.compose.material3.OutlinedTextField(author, { author = it }, singleLine = true, label = { BodyText("Author (optional)") })
+                }
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(enabled = title.isNotBlank(), onClick = {
+                    findBookCover = false
+                    vm.useBookCoverByTitle(title, author)
+                }) { BodyText("Use cover") }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { findBookCover = false }) { BodyText("Cancel") }
+            }
+        )
     }
-    val imagePickerAvailable = remember { context.packageManager.resolveActivity(android.content.Intent(android.content.Intent.ACTION_GET_CONTENT).setType("image/*"), 0) != null }
+    var browseSleepImages by rememberSaveable { mutableStateOf(false) }
+    var sleepStatus by remember { mutableStateOf<String?>(null) }
     val pickSleepImage = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        if (uri != null) scope.launch { withContext(Dispatchers.Default) { SleepScreen.applyUri(context, uri) } }
+        if (uri != null) vm.applyCustomWallpaper(uri)
+    }
+    fun chooseSleepImage() {
+        sleepStatus = null
+        try { pickSleepImage.launch("image/*") }
+        catch (_: android.content.ActivityNotFoundException) { browseSleepImages = true }
+    }
+    if (browseSleepImages) {
+        SleepImageBrowser(hasStorage, onSelect = { file ->
+            browseSleepImages = false
+            vm.applyCustomWallpaper(android.net.Uri.fromFile(file))
+        }, onClose = { browseSleepImages = false })
+        return
     }
     var storeStatus by remember { mutableStateOf<String?>(null) }
     var installing by remember { mutableStateOf(false) }
@@ -218,29 +256,65 @@ fun SettingsScreen(
             when (category) {
                 "Home Theme" -> items(ThemeType.entries.filter { it != ThemeType.CAROUSEL }) { theme -> SelectRow(theme.label, theme.description, settings.theme == theme) { vm.setTheme(theme) } }
                 "Appearance" -> {
+                    item { BodyText(if (deviceSleepSettings != null) "Device Wallpaper" else "Sleep Screen", weight = FontWeight.Bold, size = 14, muted = true, modifier = Modifier.padding(top = 12.dp, start = 6.dp)) }
+                    if (deviceSleepSettings != null) {
+                        val following = settings.sleepScreenMode == SleepScreenMode.BOOK_COVER
+                        item {
+                            ToggleRow("Use current book cover", "book_open", following) {
+                                vm.setSleepScreenMode(if (following) SleepScreenMode.OFF else SleepScreenMode.BOOK_COVER)
+                            }
+                        }
+                        if (following) item { BodyText(coverDescription, muted = true, size = 14, maxLines = 4) }
+                    }
+                    if (deviceSleepSettings != null && supportsRootWallpaper) {
+                        item {
+                            ToggleRow("Set both wallpapers with root", "image", settings.useRootWallpaper) {
+                                sleepStatus = null
+                                vm.setRootWallpaperEnabled(!settings.useRootWallpaper)
+                            }
+                        }
+                        if (settings.useRootWallpaper) item {
+                            ActionRow("Choose one image for both screens", "Applies to sleep and power off", "image") {
+                                if (!wallpaperAction.busy) chooseSleepImage()
+                            }
+                        }
+                    }
+                    if (deviceSleepSettings != null) item {
+                        ActionRow("Sleep and power-off images", if (settings.sleepScreenMode == SleepScreenMode.BOOK_COVER && !settings.useRootWallpaper)
+                                "Choose the saved cover from Pictures for each screen" else "Open device wallpaper settings", "image") {
+                            try {
+                                context.startActivity(deviceSleepSettings)
+                            } catch (_: android.content.ActivityNotFoundException) {
+                                sleepStatus = "Device wallpaper settings are unavailable."
+                            }
+                        }
+                    } else items(SleepScreenMode.entries) { mode ->
+                        val sub = when (mode) {
+                            SleepScreenMode.BOOK_COVER -> if (settings.sleepScreenMode == mode) coverDescription else currentTitle ?: "No book cover found"
+                            SleepScreenMode.CUSTOM -> "Pick an image"
+                            SleepScreenMode.OFF -> ""
+                        }
+                        SelectRow(mode.label, sub, settings.sleepScreenMode == mode) {
+                            if (wallpaperAction.busy) return@SelectRow
+                            sleepStatus = null
+                            when (mode) {
+                                SleepScreenMode.CUSTOM -> chooseSleepImage()
+                                else -> vm.setSleepScreenMode(mode)
+                            }
+                        }
+                    }
+                    item {
+                        ActionRow("Find a book cover", "Use a title from Kindle, Libby, or another reader", "search") {
+                            if (!wallpaperAction.busy) { sleepStatus = null; findBookCover = true }
+                        }
+                    }
+                    wallpaperAction.message?.let { message -> item { BodyText(message, muted = true, size = 14, maxLines = 4) } }
+                    sleepStatus?.let { item { BodyText(it, muted = true, size = 14) } }
                     items(AppearanceMode.entries) { mode -> SelectRow(mode.label, "", settings.appearance == mode) { vm.setAppearance(mode) } }
                     items(CoverSlotMode.entries) { mode -> SelectRow(mode.label, "Cover area", settings.coverSlotMode == mode) { vm.setCoverSlotMode(mode) } }
                     if (settings.coverSlotMode == CoverSlotMode.WIDGET) {
                         item { ActionRow("Choose Widget", "", "app_window", onPickWidget) }
                         item { ActionRow("Clear Widget", "", "x", onClearWidget) }
-                    }
-                    item { BodyText("Sleep Screen", weight = FontWeight.Bold, size = 14, muted = true, modifier = Modifier.padding(top = 12.dp, start = 6.dp)) }
-                    items(SleepScreenMode.entries.filter { it != SleepScreenMode.CUSTOM || imagePickerAvailable }) { mode ->
-                        val sub = when (mode) {
-                            SleepScreenMode.BOOK_COVER -> recentBook?.title ?: "No book cover found"
-                            SleepScreenMode.CUSTOM -> "Pick an image"
-                            SleepScreenMode.OFF -> ""
-                        }
-                        SelectRow(mode.label, sub, settings.sleepScreenMode == mode) {
-                            vm.setSleepScreenMode(mode)
-                            when (mode) {
-                                SleepScreenMode.BOOK_COVER -> recentBook?.coverPath?.let { cover ->
-                                    scope.launch { withContext(Dispatchers.Default) { SleepScreen.applyCover(context, cover) }; vm.setLastAppliedSleepCover(cover) }
-                                }
-                                SleepScreenMode.CUSTOM -> pickSleepImage.launch("image/*")
-                                SleepScreenMode.OFF -> {}
-                            }
-                        }
                     }
                     item { ToggleRow("Show Date", "calendar", settings.showLauncherDate) { vm.setShowLauncherDate(!settings.showLauncherDate) } }
                     item { ToggleRow("Show Clock", "clock", settings.showLauncherClock) { vm.setShowLauncherClock(!settings.showLauncherClock) } }

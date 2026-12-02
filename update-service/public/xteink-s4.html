@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#ffffff">
+  <title>Xteink S4 setup with one app: CrossPoint as launcher and EPUB reader</title>
+  <meta name="description" content="Set up the Xteink S4 with CrossPoint for Android: a free, open-source home screen with your books, a built-in EPUB reader, OPDS catalogs, and sleep-screen covers. Steps, settings, and how it compares with inkOS plus KOReader.">
+  <meta property="og:title" content="Xteink S4 setup with one app: launcher and reader">
+  <meta property="og:description" content="CrossPoint for Android on the Xteink S4: install, home themes, shortcuts, sleep images, and getting books on the device.">
+  <meta property="og:type" content="article">
+  <meta property="og:url" content="https://android.crosspointreader.com/xteink-s4">
+  <meta property="og:image" content="https://android.crosspointreader.com/assets/home.png">
+  <link rel="canonical" href="https://android.crosspointreader.com/xteink-s4">
+  <link rel="icon" href="/assets/mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<div class="page">
+  <main id="main">
+    <section class="introduction" aria-labelledby="headline">
+      <p class="running-title">CROSSPOINT FOR ANDROID · XTEINK S4 · UPDATED 2 DECEMBER 2026</p>
+      <h1 id="headline">Xteink S4 setup with one app: launcher and reader</h1>
+      <p>A common minimal setup for the Xteink S4 is two apps: a text launcher such as inkOS and a reader such as KOReader. CrossPoint for Android does both jobs in one free, open-source app. Its home screen shows your books, and its built-in reader opens them. It needs no root and no flashing, and you can switch back to the stock launcher at any time.</p>
+      <p class="download"><a href="/crosspoint.apk" download="crosspoint.apk">Download APK ↓</a><span>Free and open source · MIT license · Android 10 or newer</span></p>
+    </section>
+    <section aria-labelledby="get-title">
+      <h2 id="get-title">What you get on the S4</h2>
+      <ul class="features">
+        <li><strong>A layout sized for the screen.</strong> CrossPoint keeps compact spacing on the S4’s 480 × 800, 219 dpi display.</li>
+        <li><strong>Four home themes.</strong> One featured cover with a two-column menu, three recent covers in a row, a swipeable cover carousel, or a minimal pinned list with no covers.</li>
+        <li><strong>Your current book on the home screen</strong>, with Browse Books, Recent Books, OPDS Browser, File Transfer, All Apps, and Settings one tap away.</li>
+        <li><strong>Up to five app shortcuts</strong> with icons you choose, and a widget slot.</li>
+        <li><strong>A built-in EPUB reader</strong> with page-key and volume-key page turns, adjustable fonts and spacing, bookmarks, clippings, and StarDict dictionary lookup.</li>
+        <li><strong>Sleep and power-off images</strong> from a picture you choose or from the cover of the book you are reading.</li>
+      </ul>
+    </section>
+    <section aria-labelledby="steps-title">
+      <h2 id="steps-title">Setup, step by step</h2>
+      <ol>
+        <li><strong>Install the APK.</strong><p>The S4 has no web browser, so install from a computer. Download <a href="/crosspoint.apk" download="crosspoint.apk">crosspoint.apk</a>, then copy it to the S4 over USB and open it in the file manager, or install it with ADB. Both methods are in the <a href="/#install">installation instructions</a>. If the S4 does not appear over USB, use <a href="#wireless">wireless ADB</a> below.</p></li>
+        <li><strong>Make it the Home app.</strong><p>Open CrossPoint, allow book storage access, and choose CrossPoint as the Home app when prompted. You can change this later in Android’s <b>Settings → Apps → Default apps → Home app</b>.</p></li>
+        <li><strong>Pick a home theme.</strong><p>In CrossPoint’s <b>Settings</b>, choose a home theme. <b>Minimal</b> is the closest to a text launcher: a pinned list and no covers.</p></li>
+        <li><strong>Choose your shortcuts.</strong><p>Choose up to five Home shortcuts in Settings and tap an icon to change it. <b>App Icon Style</b> shows them as icons, dots, squares, or circles.</p></li>
+        <li><strong>Add books.</strong><p>Copy EPUB files to the device, use the built-in <b>File Transfer</b>, or add an OPDS catalog in <b>OPDS Browser</b> and download from it.</p></li>
+        <li><strong>Set the sleep and power-off images.</strong><p>Put a JPG, PNG, BMP, or GIF in the shared <b>Pictures</b> or <b>Wallpaper</b> folder, or turn on <b>Settings → Appearance → Use current book cover</b> to save the current cover to Pictures. Then, in the S4’s Wallpaper app, choose <b>Lock screen wallpaper → WallPaper Type → Customized Wallpaper</b> and select the picture. Repeat under <b>Power off wallpaper</b>. The S4 keeps a separate copy for each screen.</p></li>
+        <li><strong>Optional: sign in to CrossPoint Sync.</strong><p>An account keeps reading positions and activity in sync. Skip it to read locally.</p></li>
+      </ol>
+      <h3 id="wireless">If the S4 does not appear over USB: wireless ADB</h3>
+      <p>Some computers, Macs in particular, may not show the S4 as a USB storage device. Android 11 can install over Wi-Fi instead. You need Google’s <a href="https://developer.android.com/tools/releases/platform-tools">Android Platform Tools</a> on the computer, and both devices on the same Wi-Fi network.</p>
+      <ol>
+        <li><strong>Turn on wireless debugging.</strong><p>On the S4, enable <b>Developer options</b> (usually by tapping <b>Build number</b> seven times), then turn on <b>Wireless debugging</b>.</p></li>
+        <li><strong>Pair.</strong><p>Tap <b>Pair device with pairing code</b>. The S4 shows an IP address, a port, and a six-digit code. On the computer, run <code>adb pair</code> with that address and port, and type the code when asked.</p></li>
+        <li><strong>Connect and install.</strong><p>Run <code>adb connect</code> with the address and port shown on the main Wireless debugging screen, which differ from the pairing port. Then install the APK.</p></li>
+      </ol>
+      <pre aria-label="Wireless ADB installation commands"><code>adb pair 192.168.1.50:37123
+adb connect 192.168.1.50:41234
+adb install -r crosspoint.apk</code></pre>
+      <p class="method-note">Replace the addresses and ports with the ones on your S4. Menu names vary by firmware. You can turn Wireless debugging off when finished. <a href="https://developer.android.com/tools/adb#connect-to-a-device-over-wi-fi">ADB over Wi-Fi help ↗</a></p>
+      <p class="small">To undo all of this, set the Home app back to the stock launcher and uninstall CrossPoint.</p>
+    </section>
+    <section aria-labelledby="compare-title">
+      <h2 id="compare-title">Compared with inkOS plus KOReader</h2>
+      <p>inkOS with KOReader is a good setup, and <a href="https://www.readme.club/news/xteink-s4-even-lighter-one-launcher-one-reader">readme.club has a detailed guide to it on the S4</a>. Here is how the two approaches differ.</p>
+      <table class="compare">
+        <thead><tr><th scope="col"></th><th scope="col">CrossPoint for Android</th><th scope="col">inkOS + KOReader</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Apps to install and set up</th><td>One</td><td>Two</td></tr>
+          <tr><th scope="row">Home screen</th><td>Book covers and shortcuts, or a minimal pinned list</td><td>Text list of apps</td></tr>
+          <tr><th scope="row">Library on the home screen</th><td>Yes</td><td>No; the library is inside KOReader</td></tr>
+          <tr><th scope="row">Formats</th><td>DRM-free EPUB; other files open in other apps</td><td>EPUB, PDF, DjVu, FB2, MOBI, CBZ, and more</td></tr>
+          <tr><th scope="row">Typography and reader controls</th><td>Fonts, size, spacing, margins, hyphenation, publisher styles</td><td>Deeper controls, plugins, PDF reflow</td></tr>
+          <tr><th scope="row">Getting books</th><td>OPDS, built-in file transfer</td><td>OPDS, Calibre wireless, cloud storage</td></tr>
+          <tr><th scope="row">Sleep image from the current cover</th><td>Yes, through the S4’s Wallpaper app</td><td>Set in the S4’s Wallpaper app</td></tr>
+          <tr><th scope="row">License and price</th><td>MIT, free</td><td>GPL-3.0 and AGPL-3.0, free</td></tr>
+        </tbody>
+      </table>
+      <p class="caption">inkOS and KOReader details are from their project pages as of December 2026.</p>
+    </section>
+    <section aria-labelledby="choose-title">
+      <h2 id="choose-title">Which to choose</h2>
+      <p><strong>Choose inkOS with KOReader</strong> if you read PDFs or comics, want KOReader’s plugins and fine rendering controls, or prefer a text-only home screen with nothing else on it.</p>
+      <p><strong>Choose CrossPoint</strong> if you read DRM-free EPUBs, want your books on the home screen, and want one app to install and configure.</p>
+      <p>You can also combine them. Keep CrossPoint as the home screen, long-press a book, and choose <b>Open with</b> to read it in KOReader.</p>
+      <p><a href="/">About CrossPoint for Android</a> · <a href="/niagara-alternative.html">CrossPoint compared with Niagara Launcher</a></p>
+    </section>
+  </main>
+  <footer><span>CrossPoint for Android</span><div><a href="https://github.com/crosspoint-reader/crosspoint-launcher">Source code</a><a href="https://crosspointreader.com">CrossPoint</a></div></footer>
+</div>
+</body>
+</html>

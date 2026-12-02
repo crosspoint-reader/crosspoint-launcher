@@ -432,17 +432,20 @@ fun CompactHome(state: HomeUiState, cb: HomeCallbacks) {
                         }
                     }
                 } else if (book != null || external != null) {
+                    val title = external?.title ?: book!!.title
+                    val subtitle = external?.let { it.author.ifBlank { it.source } } ?: book!!.author
+                    val coverPath = if (external != null) external.coverPath else book?.coverPath
                     Pressable(onClick = { if (external != null) cb.onOpenExternalReading(external) else cb.onOpenBook(book!!.filePath) },
                         onLongClick = { book?.let { cb.onBookLongPress(it) } }, modifier = Modifier.fillMaxWidth()) {
                         Row(Modifier.fillMaxWidth().height(152.dp).padding(horizontal = m.contentSidePadding, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                             if (state.settings.theme != com.crosspoint.launcher.model.ThemeType.MINIMAL) {
-                                BookCover(external?.title ?: book!!.title, external?.author ?: book!!.author,
-                                    rememberCover(external?.coverPath ?: book?.coverPath), Modifier.width(90.dp).height(136.dp))
+                                BookCover(title, subtitle,
+                                    rememberCover(coverPath), Modifier.width(90.dp).height(136.dp))
                                 Spacer(Modifier.width(12.dp))
                             }
                             Column(Modifier.weight(1f)) {
-                                BodyText(external?.title ?: book!!.title, weight = FontWeight.Bold, size = 20, maxLines = 2)
-                                BodyText(external?.author ?: book!!.author, muted = true, size = 14, maxLines = 1)
+                                BodyText(title, weight = FontWeight.Bold, size = 20, maxLines = 2)
+                                BodyText(subtitle, muted = true, size = 14, maxLines = 1)
                                 if (carousel && external == null && state.books.size > 1) Row(verticalAlignment = Alignment.CenterVertically) {
                                     com.crosspoint.launcher.ui.components.HeaderIconButton("chevron_left", { selectedBook = (selectedBook - 1).coerceAtLeast(0) }, iconSize = 18.dp)
                                     BodyText("${selectedBook + 1}/${state.books.size}", size = 13)

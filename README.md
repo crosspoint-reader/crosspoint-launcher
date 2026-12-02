@@ -1,6 +1,10 @@
-# CrossPoint Android Launcher
+# CrossPoint for Android
 
-Android 10+ launcher with a lightweight built-in EPUB reader and optional CrossPoint Sync account.
+A free, open-source launcher for Android E Ink readers with a lightweight built-in EPUB reader, OPDS catalog browser, and optional CrossPoint Sync account. Requires Android 10 or newer.
+
+**[Download the APK and installation instructions: android.crosspointreader.com](https://android.crosspointreader.com)**
+
+This is the Android app. The CrossPoint firmware for the Xteink X3 and X4 is at [crosspoint-reader/crosspoint-reader](https://github.com/crosspoint-reader/crosspoint-reader), and CrossPoint Sync is the companion app for phones.
 
 The welcome screen offers **Log in**, **Sign up**, and **Skip for now**. The same account screen and reading stats are available in **Settings → CrossPoint Sync**. Use a sync username/password (the same credentials as a reader), not a website master token. The default server is `https://sync.crosspointreader.com`; self-hosted HTTPS servers are supported.
 
@@ -29,6 +33,16 @@ Remaining firmware differences include ruby annotation placement, vocabulary his
 
 ### Launcher and catalogs
 
+On the Xteink S4, put a JPG, JPEG, PNG, BMP, or GIF in the shared `Pictures` or `Wallpaper` folder. Open **Settings → Appearance → Sleep and power-off images**. In the device’s Wallpaper app, choose **Lock screen wallpaper → WallPaper Type → Customized Wallpaper** and select your picture. To use the same image at shutdown, repeat under **Power off wallpaper**. The S4 saves a separate copy for each screen, so repeat both selections when changing the picture.
+
+On a rooted Xteink S4, turn on **Settings → Appearance → Set both wallpapers with root** and grant CrossPoint access in your root manager. Tap **Choose one image for both screens** to set the sleep and power-off pictures together. CrossPoint can browse shared storage if the system image picker is missing. The switch starts off. Turning it off keeps the current images and returns future changes to the device’s Wallpaper app.
+
+**Settings → Appearance → Use current book cover** follows the current Kindle, Libby, or local EPUB shown on Home. On a rooted S4, enable **Set both wallpapers with root** to apply each cover to both screens. On an unrooted S4, CrossPoint saves the artwork in shared `Pictures`. Choose it under **Customized Wallpaper** for sleep and power off when you change books. On other Android readers, select **Sleep Screen → Book Cover** to update the Android lock wallpaper.
+
+If Kindle or Libby does not expose a current title or cover, use **Find a book cover** and enter the title and optionally the author. This also works on an unrooted S4. It saves the matching cover in Pictures. With root enabled, it applies the cover directly.
+
+On other Android readers, use **Settings → Appearance → Sleep Screen → Custom**. CrossPoint uses the Android image picker when available and can browse shared storage directly if the device has no picker.
+
 Low-memory changes include sampled RGB565 covers capped at 600 pixels on either dimension, disk metadata caching, deduplicated directory traversal and background jobs, smaller app icons on low-RAM devices, no artificial boot delay, and R8/resource shrinking. Cover fetching stops between requests when leaving the launcher. The reader loads no WebView and lays out only the current chapter. No new runtime dependencies were added; unused Coil and Navigation dependencies were removed.
 
 OPDS 1 Atom and [OPDS 2 JSON](https://specs.opds.io/opds-2.0) catalogs are detected automatically. The browser supports navigation, grouped publications, facets, first/previous/next/last pages, RFC 6570 search fields, OpenSearch descriptors, publication details and covers, shelf links, and acquisition choices with prices, availability, copies, and holds. Indirect acquisition responses open their publication details for the next action. HTML purchases/subscriptions open in the browser; PDF and Readium LCP licenses open in compatible installed apps. DRM decryption is not part of the built-in EPUB reader.
@@ -45,7 +59,7 @@ adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 adb shell am instrument -w com.crosspoint.launcher.test/com.crosspoint.launcher.IntegrationChecks
 ```
 
-The standalone parser check covers spine order, encoded paths, missing chapters, oversized entries, XML entities, and encryption. Native instrumentation checks the sync contract with fake HTTPS responses (no production accounts), redirects without credentials, cover downsampling/cache reuse, offline retry/conflicts, reader paging/font changes/saved-position restoration, OPDS parsing/search/authentication/acquisitions, and a reader sync round trip from a firmware-style XPath through upload and fresh-local-state restoration. Offline reading and retries are exercised without production accounts. The release APK is unsigned. Real low-RAM/e-ink hardware, live catalog OAuth providers, and cross-device sync accounts still need device validation.
+The standalone parser check covers spine order, encoded paths, missing chapters, oversized entries, XML entities, and encryption. Native instrumentation checks the sync contract with fake HTTPS responses (no production accounts), redirects without credentials, cover downsampling/cache reuse, offline retry/conflicts, reader paging/font changes/saved-position restoration, OPDS parsing/search/authentication/acquisitions, and a reader sync round trip from a firmware-style XPath through upload and fresh-local-state restoration. Offline reading and retries are exercised without production accounts. A locally built release APK is unsigned; the APK at android.crosspointreader.com is the signed release. Real low-RAM/e-ink hardware, live catalog OAuth providers, and cross-device sync accounts still need device validation.
 
 Lists use Android's standard lazy scrolling for menus, libraries, catalogs, search results and settings. Chapter selection uses a native scrollable dialog. The 480×800 / 219 dpi S4 retains compact spacing and a single-screen sign-in form with a top-right Skip action. The CrossPoint wordmark uses the original outlined Lora SemiBold lettering from `crosspoint-tools`, rendered as an Android vector. Compact-layout instrumentation checks the form with the keyboard open and verifies that scrolling reaches every row without paging controls.
 

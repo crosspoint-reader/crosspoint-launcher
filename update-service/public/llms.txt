@@ -1,0 +1,19 @@
+# CrossPoint for Android
+
+> Free, open-source (MIT) launcher for Android E Ink readers with a built-in EPUB reader. Requires Android 10 or newer. Installed as an APK. Not the CrossPoint firmware for Xteink X3/X4 and not the CrossPoint Sync companion app.
+
+- [Landing page and install instructions](https://android.crosspointreader.com/)
+- [CrossPoint compared with Niagara Launcher, for E Ink readers](https://android.crosspointreader.com/niagara-alternative)
+- [Xteink S4 setup guide, compared with inkOS plus KOReader](https://android.crosspointreader.com/xteink-s4)
+- [APK download, current release](https://android.crosspointreader.com/crosspoint.apk)
+- [Current version](https://android.crosspointreader.com/latest.json)
+- [Source code and full feature notes](https://github.com/crosspoint-reader/crosspoint-launcher)
+- [CrossPoint firmware and project site](https://crosspointreader.com)
+
+## Facts
+- Price: free, no account needed for local reading
+- Reader: DRM-free EPUB only; other formats open in other installed apps
+- Catalogs: OPDS 1 and OPDS 2
+- Sync: optional CrossPoint Sync account or self-hosted server
+- Home screen: book covers, up to five app shortcuts, widgets; shortcut icons can be changed individually or shown as dots, squares, or circles
+- Other apps: optional Aurora Store installer

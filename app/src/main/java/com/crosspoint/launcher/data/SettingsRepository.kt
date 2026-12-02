@@ -39,6 +39,7 @@ data class LauncherSettings(
     val appIconOverrides: Map<String, String> = emptyMap(),
     val coverSlotMode: CoverSlotMode = CoverSlotMode.BOOKS,
     val sleepScreenMode: SleepScreenMode = SleepScreenMode.OFF,
+    val useRootWallpaper: Boolean = false,
     val lastAppliedSleepCover: String = "",
     val coverWidgetId: Int = -1,
     val lastOpenedBookPath: String? = null,
@@ -91,6 +92,7 @@ class SettingsRepository(private val context: Context) {
         val APP_ICON_OVERRIDES = stringPreferencesKey("app_icon_overrides")
         val COVER_SLOT_MODE = stringPreferencesKey("cover_slot_mode")
         val SLEEP_SCREEN_MODE = stringPreferencesKey("sleep_screen_mode")
+        val USE_ROOT_WALLPAPER = booleanPreferencesKey("use_root_wallpaper")
         val SLEEP_COVER_APPLIED = stringPreferencesKey("sleep_cover_applied")
         val COVER_WIDGET_ID = intPreferencesKey("cover_widget_id")
         val LAST_OPENED_BOOK_PATH = stringPreferencesKey("last_opened_book_path")
@@ -127,6 +129,7 @@ class SettingsRepository(private val context: Context) {
             appIconOverrides = parseIconOverrides(p[Keys.APP_ICON_OVERRIDES]),
             coverSlotMode = CoverSlotMode.from(p[Keys.COVER_SLOT_MODE]),
             sleepScreenMode = SleepScreenMode.from(p[Keys.SLEEP_SCREEN_MODE]),
+            useRootWallpaper = p[Keys.USE_ROOT_WALLPAPER] ?: false,
             lastAppliedSleepCover = p[Keys.SLEEP_COVER_APPLIED] ?: "",
             coverWidgetId = p[Keys.COVER_WIDGET_ID] ?: -1,
             lastOpenedBookPath = p[Keys.LAST_OPENED_BOOK_PATH],
@@ -198,7 +201,13 @@ class SettingsRepository(private val context: Context) {
         context.launcherDataStore.edit { it[Keys.COVER_SLOT_MODE] = mode.id }
 
     suspend fun setSleepScreenMode(mode: SleepScreenMode) =
-        context.launcherDataStore.edit { it[Keys.SLEEP_SCREEN_MODE] = mode.id }
+        context.launcherDataStore.edit {
+            it[Keys.SLEEP_SCREEN_MODE] = mode.id
+            if (mode != SleepScreenMode.BOOK_COVER) it.remove(Keys.SLEEP_COVER_APPLIED)
+        }
+
+    suspend fun setUseRootWallpaper(enabled: Boolean) =
+        context.launcherDataStore.edit { it[Keys.USE_ROOT_WALLPAPER] = enabled }
 
     suspend fun setLastAppliedSleepCover(path: String) =
         context.launcherDataStore.edit { it[Keys.SLEEP_COVER_APPLIED] = path }

@@ -35,6 +35,7 @@ import com.crosspoint.launcher.ui.settings.SettingsScreen
 import com.crosspoint.launcher.ui.theme.CrossPointTheme
 import com.crosspoint.launcher.ui.transfer.TransferScreen
 import com.crosspoint.launcher.util.Launching
+import com.crosspoint.launcher.util.SleepScreen
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.abs
 
@@ -70,18 +71,21 @@ fun LauncherRoot(
     val externalReading by vm.externalReading.collectAsState()
     val opdsServers by vm.opdsServers.collectAsState()
 
-    // Sleep screen set to "Book Cover" tracks the most recent book automatically.
-    if (settings.sleepScreenMode == com.crosspoint.launcher.model.SleepScreenMode.BOOK_COVER) {
-        val recentCover = remember(books, settings.lastOpenedBookPath) {
-            (books.firstOrNull { it.filePath == settings.lastOpenedBookPath } ?: books.maxByOrNull { it.lastModified })?.coverPath
-        }
-        LaunchedEffect(recentCover) {
-            if (recentCover != null && recentCover != settings.lastAppliedSleepCover) {
-                val ok = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-                    com.crosspoint.launcher.util.SleepScreen.applyCover(context, recentCover)
-                }
-                if (ok) vm.setLastAppliedSleepCover(recentCover)
-            }
+    val openedBook = remember(books, settings.lastOpenedBookPath) {
+        books.firstOrNull { it.filePath == settings.lastOpenedBookPath }
+    }
+    val visibleExternalReading = externalReading?.takeIf { openedBook == null || it.updatedAt >= settings.lastOpenedBookAt }
+    val localBook = openedBook ?: books.firstOrNull()
+    val currentTitle = visibleExternalReading?.title ?: localBook?.title
+    val currentCover = if (visibleExternalReading != null) visibleExternalReading.coverPath else localBook?.coverPath
+    val externalRefresh by vm.externalReadingRefresh.collectAsState()
+    var coverFeedback by remember { mutableStateOf<String?>(null) }
+    val deviceWallpaper = remember(context) { SleepScreen.deviceSettings(context) != null }
+    LaunchedEffect(settings.sleepScreenMode, settings.useRootWallpaper, currentTitle, currentCover, externalRefresh, booksLoading) {
+        coverFeedback = null
+        if (settings.sleepScreenMode == com.crosspoint.launcher.model.SleepScreenMode.BOOK_COVER &&
+            externalRefresh > 0 && !booksLoading && currentTitle != null && currentCover != null) {
+            coverFeedback = vm.updateBookWallpaper(currentTitle, currentCover, deviceWallpaper, settings.useRootWallpaper)
         }
     }
 
@@ -192,15 +196,11 @@ fun LauncherRoot(
                       .fillMaxSize()
               ) {
                 val pinned = vm.pinnedAppInfos(settings, apps)
-                val hasLastOpenedBook = books.any { it.filePath == settings.lastOpenedBookPath }
-                val localBookOpenedAt = if (hasLastOpenedBook) settings.lastOpenedBookAt else 0L
-                val orderedBooks = if (hasLastOpenedBook) {
+                val orderedBooks = if (openedBook != null) {
                     books.sortedByDescending { if (it.filePath == settings.lastOpenedBookPath) Long.MAX_VALUE else it.lastModified }
                 } else {
                     books
                 }
-                val visibleExternalReading = externalReading
-                    ?.takeIf { localBookOpenedAt <= 0L || it.updatedAt >= localBookOpenedAt }
                 val state = HomeUiState(
                     settings = settings,
                     menuItems = effectiveMenu,
@@ -246,6 +246,13 @@ fun LauncherRoot(
                 onBack = { screen = Screen.HOME }
             )
             Screen.SETTINGS -> SettingsScreen(
+                currentTitle = currentTitle,
+                coverDescription = coverFeedback ?: when {
+                    externalRefresh == 0L || booksLoading -> "Looking for the current book…"
+                    currentTitle == null -> "Open a book to use its cover."
+                    currentCover == null -> "No cover available for $currentTitle"
+                    else -> currentTitle
+                },
                 vm = vm,
                 onOpenOpdsServers = { screen = Screen.OPDS_SERVERS },
                 onPickWidget = onPickWidget,
