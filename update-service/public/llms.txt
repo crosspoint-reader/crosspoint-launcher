@@ -5,12 +5,15 @@
 - [Landing page and install instructions](https://android.crosspointreader.com/)
 - [CrossPoint compared with Niagara Launcher, for E Ink readers](https://android.crosspointreader.com/niagara-alternative)
 - [Xteink S4 setup guide, compared with inkOS plus KOReader](https://android.crosspointreader.com/xteink-s4)
+- [Boox setup guide: Palma, Go 6 and other Boox readers](https://android.crosspointreader.com/boox)
 - [APK download, current release](https://android.crosspointreader.com/crosspoint.apk)
+- [Changelog: every release and what changed](https://android.crosspointreader.com/changelog)
 - [Current version](https://android.crosspointreader.com/latest.json)
 - [Source code and full feature notes](https://github.com/crosspoint-reader/crosspoint-launcher)
 - [CrossPoint firmware and project site](https://crosspointreader.com)
 
 ## Facts
+- Devices: runs on the Boox Palma and Boox Go 6; has a compact layout for the Xteink S4
 - Price: free, no account needed for local reading
 - Reader: DRM-free EPUB only; other formats open in other installed apps
 - Catalogs: OPDS 1 and OPDS 2

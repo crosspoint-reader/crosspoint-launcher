@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#ffffff">
+  <title>A launcher for the Boox Palma and Go 6: CrossPoint for Android</title>
+  <meta name="description" content="CrossPoint for Android is a free, open-source launcher for Boox E Ink readers, verified on the Boox Palma and Go 6. Book covers on the home screen, a minimal pinned list, widgets, and a built-in EPUB reader. Setup steps and Boox-specific tips.">
+  <meta property="og:title" content="A launcher for the Boox Palma and Go 6">
+  <meta property="og:description" content="Replace the stock Boox home screen with a book-first, E Ink launcher. Free and open source.">
+  <meta property="og:type" content="article">
+  <meta property="og:url" content="https://android.crosspointreader.com/boox">
+  <meta property="og:image" content="https://android.crosspointreader.com/assets/home.png">
+  <link rel="canonical" href="https://android.crosspointreader.com/boox">
+  <link rel="icon" href="/assets/mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<div class="page">
+  <main id="main">
+    <section class="introduction" aria-labelledby="headline">
+      <p class="running-title">CROSSPOINT FOR ANDROID · BOOX · UPDATED 2 DECEMBER 2026</p>
+      <h1 id="headline">A launcher for the Boox Palma, Go 6, and other Boox readers</h1>
+      <p>CrossPoint for Android replaces the stock Boox home screen with one built for reading: your books on the home screen, a few app shortcuts, and an EPUB reader inside the launcher. It is free and open source, and it runs on the Boox Palma and the Boox Go 6. It needs no root, and the stock Boox launcher stays installed so you can switch back.</p>
+      <p class="download"><a href="/crosspoint.apk" download="crosspoint.apk">Download APK ↓</a><span>Free and open source · MIT license · Android 10 or newer</span></p>
+    </section>
+    <section aria-labelledby="why-title">
+      <h2 id="why-title">Why use it on a Boox</h2>
+      <ul class="features">
+        <li><strong>A home screen for books, not tabs.</strong> Choose one featured cover, three recent covers, a swipeable cover carousel, or a minimal pinned list with no covers.</li>
+        <li><strong>The book you are reading, wherever you read it.</strong> Home shows your current local EPUB, and your current Kindle or Libby book when those apps make it available.</li>
+        <li><strong>Made for E Ink.</strong> A black-and-white palette with light and dark modes, and double-tap the header to refresh the screen.</li>
+        <li><strong>Shortcuts, icons, and widgets.</strong> Up to five Home shortcuts with icons you choose, shown as icons, dots, squares, or circles, plus a widget slot.</li>
+        <li><strong>Page turns with the buttons.</strong> The built-in reader turns pages with page keys and volume keys.</li>
+        <li><strong>Books from your own server.</strong> The OPDS browser downloads from Calibre and other OPDS 1 and OPDS 2 catalogs.</li>
+      </ul>
+    </section>
+    <section aria-labelledby="steps-title">
+      <h2 id="steps-title">Setup on a Boox</h2>
+      <ol>
+        <li><strong>Install the APK.</strong><p>Open this page in the Boox browser, download <a href="/crosspoint.apk" download="crosspoint.apk">crosspoint.apk</a>, and open it from Downloads. Allow <b>Install unknown apps</b> when asked. You can also copy the APK over USB or use ADB: see the <a href="/#install">installation instructions</a>.</p></li>
+        <li><strong>Open CrossPoint and make it the Home app.</strong><p>Allow book storage access, then tap <b>Set</b> when CrossPoint asks to become your home app. Menu names in Boox settings differ from stock Android.</p></li>
+        <li><strong>Pick a home theme and shortcuts.</strong><p>In CrossPoint’s <b>Settings</b>, choose a home theme. On the Palma, <b>Minimal</b> gives a phone-style pinned list. Then choose up to five Home shortcuts and tap an icon to change it.</p></li>
+        <li><strong>Add books.</strong><p>CrossPoint finds EPUB files already on the device. Add more with the built-in <b>File Transfer</b> or the <b>OPDS Browser</b>.</p></li>
+      </ol>
+      <h3>Boox-specific tips</h3>
+      <ul class="features">
+        <li><strong>Apps missing from All Apps?</strong> Boox can freeze apps it considers unused, and frozen apps are hidden from third-party launchers. Boox owners report that the freeze setting is in the apps view of the stock Boox launcher; set the apps you want to never freeze.</li>
+        <li><strong>If the Home app choice does not stick,</strong> set it from a computer with ADB: <code>adb shell cmd package set-home-activity com.crosspoint.launcher</code></li>
+        <li><strong>Keep the stock launcher for Boox features.</strong> The Boox Library, Store, and some device settings live in the stock launcher. To go back, choose it again as the Home app.</li>
+        <li><strong>PDFs and notes.</strong> CrossPoint’s reader opens DRM-free EPUB. For PDFs, long-press a file and choose <b>Open with</b> to use NeoReader or KOReader.</li>
+      </ul>
+    </section>
+    <section aria-labelledby="compare-title">
+      <h2 id="compare-title">Compared with other launchers Boox owners use</h2>
+      <table class="compare">
+        <thead><tr><th scope="col"></th><th scope="col">CrossPoint</th><th scope="col">Stock Boox launcher</th><th scope="col">Phone launchers (Niagara, Nova, Olauncher)</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Made for E Ink</th><td>Yes</td><td>Yes</td><td>No; made for phones</td></tr>
+          <tr><th scope="row">Books on the home screen</th><td>Yes, with covers</td><td>Library tab, tied to NeoReader</td><td>No</td></tr>
+          <tr><th scope="row">Built-in reader</th><td>EPUB</td><td>NeoReader: EPUB, PDF, and more, with stylus notes on supported models</td><td>None</td></tr>
+          <tr><th scope="row">Minimal list of apps</th><td>Yes, the Minimal theme</td><td>No</td><td>Yes</td></tr>
+          <tr><th scope="row">OPDS catalogs</th><td>Built in</td><td>In NeoReader’s library on current firmware</td><td>No</td></tr>
+          <tr><th scope="row">Open source</th><td>Yes, MIT</td><td>No</td><td>Olauncher yes; Niagara and Nova no</td></tr>
+          <tr><th scope="row">Price</th><td>Free</td><td>Included</td><td>Free, some with paid tiers</td></tr>
+        </tbody>
+      </table>
+    </section>
+    <section aria-labelledby="choose-title">
+      <h2 id="choose-title">Which to choose</h2>
+      <p><strong>Stay with the stock Boox launcher</strong> if you rely on the Boox Library and NeoReader for PDFs, handwriting, or the Boox Store.</p>
+      <p><strong>Choose a phone launcher</strong> such as Niagara if you use your Palma mostly as a phone-style device for apps and do not need books on the home screen.</p>
+      <p><strong>Choose CrossPoint</strong> if your Boox is for reading, you read EPUBs or use Kindle and Libby, and you want a clean home screen that opens on your book.</p>
+      <p><a href="/">About CrossPoint for Android</a> · <a href="/niagara-alternative.html">CrossPoint compared with Niagara Launcher</a> · <a href="/xteink-s4.html">Xteink S4 setup guide</a></p>
+    </section>
+  </main>
+  <footer><span>CrossPoint for Android</span><div><a href="/changelog.html">Changelog</a><a href="https://github.com/crosspoint-reader/crosspoint-launcher">Source code</a><a href="https://crosspointreader.com">CrossPoint</a></div></footer>
+</div>
+</body>
+</html>

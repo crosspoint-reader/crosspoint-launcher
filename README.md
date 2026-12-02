@@ -82,6 +82,8 @@ deploy. Preserve these release files so the existing updater keeps working.
 Deploy website-only changes with `cd update-service && npx -y wrangler deploy`.
 Normal `scripts/release.sh` runs also publish the landing page without removing it.
 
+`scripts/changelog.py` writes `update-service/public/changelog.html` from git history, and `scripts/release.sh` runs it for each release. A commit is listed when it changes `app/src/main` and is not typed `chore:`, `test:`, `docs:`, `ci:`, `build:`, `refactor:`, or `style:`. The entry is the commit subject. To word it for readers, add a `Changelog: <text>` line to the commit message; `Changelog: skip` hides the commit.
+
 To build a signed APK on Atlas without publishing, run
 `scripts/with-release-key.sh ./gradlew --no-daemon :app:assembleRelease` with the
 Android SDK and JDK configured. The helper reads the **CrossPoint Android release signing**

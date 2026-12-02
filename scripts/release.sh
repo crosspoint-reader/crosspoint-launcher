@@ -4,6 +4,7 @@
 #        scripts/release.sh patch    patch bump (1.2.3 -> 1.2.4)
 # scripts/with-release-key.sh supplies the Android signing credentials.
 # On success the VERSION bump is committed and tagged (v1.3.0).
+# The changelog page is regenerated from commit subjects (see scripts/changelog.py) and committed with it.
 set -e
 cd "$(dirname "$0")/.."
 
@@ -51,8 +52,13 @@ if [ -n "$DRY_RUN" ]; then
   exit 0
 fi
 
+# Rebuild the public changelog from git history, with the commits since the last release as this version.
+python3 scripts/changelog.py --release "$VERSION_NAME"
+python3 scripts/check-landing.py
+
 (cd update-service && npx -y wrangler deploy)
 trap - EXIT
-git add VERSION && git commit -q -m "Release $VERSION_NAME" -- VERSION
+CHANGELOG="update-service/public/changelog.html update-service/public/sitemap.xml"
+git add VERSION $CHANGELOG && git commit -q -m "Release $VERSION_NAME" -- VERSION $CHANGELOG
 git tag "v$VERSION_NAME"
 echo "Published $VERSION_NAME ($VERSION_CODE): https://android.crosspointreader.com/latest.json"
