@@ -5,8 +5,8 @@ coreKtx = "1.13.1"
 lifecycle = "2.8.7"
 activityCompose = "1.9.3"
 composeBom = "2024.12.01"
-datastore = "1.1.1"
-jmdns = "3.6.3"
+datastore = "1.1.7"
+jmdns = "3.6.5"
 zxing = "3.5.3"
 
 [libraries]
