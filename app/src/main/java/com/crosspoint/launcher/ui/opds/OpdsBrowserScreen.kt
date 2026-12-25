@@ -157,6 +157,7 @@ fun OpdsBrowserScreen(servers: List<OpdsServer>, repo: OpdsRepository, onBooksCh
                         login.launch(Intent(context, OpdsAccountActivity::class.java)
                             .putExtra("id", auth.server.id).putExtra("name", auth.server.name).putExtra("server", auth.server.url)
                             .putExtra("username", auth.server.username).putExtra("password", auth.server.password)
+                            .putExtra("headers", com.crosspoint.launcher.data.CustomHeaders.toJson(auth.server.headers).toString())
                             .putExtra("resource", auth.resource).putExtra("documentUrl", auth.documentUrl).putExtra("document", auth.document.toString()))
                     } else Action("Retry") { retry?.invoke() }
                     Action("Back") { back() }

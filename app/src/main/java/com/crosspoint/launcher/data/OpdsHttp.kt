@@ -36,7 +36,7 @@ class OpdsHttp(private val context: Context) {
         var authAttempt = 0
         var redirects = 0
         while (true) {
-            val conn = connection(url)
+            val conn = connection(url, server)
             conn.setRequestProperty("Accept", accept)
             if (sameOrigin(server.url, url)) {
                 // Bearer tokens only travel over HTTPS. Basic is sent only once a 401 asked for it:
@@ -74,7 +74,7 @@ class OpdsHttp(private val context: Context) {
                     }?.groupValues?.get(1)
                     if (authLink != null) {
                         documentUrl = OpdsRepository.resolveUrl(url, authLink)
-                        val auth = connection(documentUrl)
+                        val auth = connection(documentUrl, server)
                         try {
                             check(auth.responseCode in 200..299) { "Could not fetch authentication information" }
                             doc = OpdsJson.document(String(auth.inputStream.use { read(it, 64 * 1024) }))
@@ -108,7 +108,7 @@ class OpdsHttp(private val context: Context) {
         flow("oauth/password")?.takeIf { secure }?.let { flow ->
             val links = links(flow)
             val endpoint = links.firstOrNull { it.hasRel("authenticate") }?.href ?: error("Missing sign-in endpoint")
-            val response = post(endpoint, mapOf("grant_type" to "password", "username" to username, "password" to password))
+            val response = post(challenge.server, endpoint, mapOf("grant_type" to "password", "username" to username, "password" to password))
             saveToken(challenge.server, response, links.firstOrNull { it.hasRel("refresh") }?.href ?: endpoint)
             return
         }
@@ -122,7 +122,7 @@ class OpdsHttp(private val context: Context) {
         val implicit = flow("oauth/implicit") ?: error("This catalog advertises no supported sign-in method")
         val links = links(implicit)
         val endpoint = links.firstOrNull { it.hasRel("authenticate") }?.href ?: error("Missing sign-in endpoint")
-        saveCallback(challenge, implicitLogin(implicitUrl(endpoint), username, password), null,
+        saveCallback(challenge, implicitLogin(challenge.server, implicitUrl(endpoint), username, password), null,
             links.firstOrNull { it.hasRel("refresh") }?.href.orEmpty())
     }
 
@@ -146,14 +146,14 @@ class OpdsHttp(private val context: Context) {
      * Browserless OAuth implicit grant: follows the login chain (including federated SSO hosts), fills each
      * HTML login form with the credentials and returns the opds://authorize callback URL.
      */
-    private fun implicitLogin(start: String, username: String, password: String): String {
+    private fun implicitLogin(server: OpdsServer, start: String, username: String, password: String): String {
         val cookies = CookieManager()
         var url = start
         var body: String? = null
         var passwordSent = false
         repeat(10) {
             require(URL(url).protocol == "https") { "Catalog sign-in requires HTTPS" }
-            val conn = connection(url)
+            val conn = connection(url, server)
             try {
                 val uri = URI(url)
                 cookies.get(uri, emptyMap()).forEach { (name, values) -> values.forEach { conn.addRequestProperty(name, it) } }
@@ -202,16 +202,16 @@ class OpdsHttp(private val context: Context) {
         val url = old.optString("refresh_url")
         if (refresh.isBlank() || url.isBlank()) { tokenFile(server).delete(); return false }
         return runCatching {
-            val response = post(url, mapOf("grant_type" to "refresh_token", "refresh_token" to refresh))
+            val response = post(server, url, mapOf("grant_type" to "refresh_token", "refresh_token" to refresh))
             if (!response.has("refresh_token")) response.put("refresh_token", refresh)
             saveToken(server, response, url)
             true
         }.getOrElse { tokenFile(server).delete(); false }
     }
 
-    private fun post(url: String, fields: Map<String, String>): JSONObject {
+    private fun post(server: OpdsServer, url: String, fields: Map<String, String>): JSONObject {
         require(URL(url).protocol == "https") { "Catalog sign-in requires HTTPS" }
-        val conn = connection(url)
+        val conn = connection(url, server)
         try {
             conn.requestMethod = "POST"
             conn.doOutput = true
@@ -224,7 +224,8 @@ class OpdsHttp(private val context: Context) {
         } finally { conn.disconnect() }
     }
 
-    private fun connection(address: String): HttpURLConnection {
+    /** Custom headers, like credentials, only go to the catalog's own origin (and never downgrade to HTTP). */
+    private fun connection(address: String, server: OpdsServer): HttpURLConnection {
         val url = URL(address)
         require(url.protocol in listOf("http", "https") && url.userInfo == null) { "Unsupported catalog URL" }
         return (url.openConnection() as HttpURLConnection).apply {
@@ -232,6 +233,7 @@ class OpdsHttp(private val context: Context) {
             instanceFollowRedirects = false
             setRequestProperty("User-Agent", "CrossPointLauncher/1.0")
             setRequestProperty("Accept-Language", Locale.getDefault().toLanguageTag())
+            if (sameOrigin(server.url, address)) CustomHeaders.apply(this, server.headers)
         }
     }
 
