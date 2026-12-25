@@ -30,7 +30,8 @@ class OpdsAccountActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val server = OpdsServer(intent.getStringExtra("id")!!, intent.getStringExtra("name").orEmpty(),
-            intent.getStringExtra("server")!!, intent.getStringExtra("username").orEmpty(), intent.getStringExtra("password").orEmpty())
+            intent.getStringExtra("server")!!, intent.getStringExtra("username").orEmpty(), intent.getStringExtra("password").orEmpty(),
+            CustomHeaders.fromJson(intent.getStringExtra("headers")))
         val doc = JSONObject(intent.getStringExtra("document")!!)
         val challenge = OpdsLoginRequired(server, intent.getStringExtra("resource")!!, intent.getStringExtra("documentUrl")!!, doc)
         val http = OpdsHttp(applicationContext)

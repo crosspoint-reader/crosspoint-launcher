@@ -23,8 +23,11 @@ class SyncRepository(private val context: Context) {
     val connected: Boolean get() = account() != null
     val server: String get() = account()?.optString("server") ?: DEFAULT_SERVER
     val username: String get() = account()?.optString("username").orEmpty()
+    /** Custom headers (e.g. Cloudflare Access) sent with every request to the sync server, and nowhere else. */
+    val headers: List<Pair<String, String>> get() = CustomHeaders.fromJson(account()?.optJSONArray("headers"))
 
-    @Synchronized fun connect(server: String, username: String, password: String, signup: Boolean = false) {
+    @Synchronized fun connect(server: String, username: String, password: String, signup: Boolean = false,
+        headers: List<Pair<String, String>> = emptyList()) {
         val url = URL(server.trim().trimEnd('/'))
         require(url.protocol == "https" && url.host.isNotBlank() && url.userInfo == null && url.query == null && url.ref == null) {
             "Enter an HTTPS server address"
@@ -33,11 +36,24 @@ class SyncRepository(private val context: Context) {
         require(username.none { it == '\r' || it == '\n' }) { "Invalid username" }
         val candidate = JSONObject().put("server", url.toString().trimEnd('/'))
             .put("username", username.trim()).put("key", hash(password.toByteArray(), "MD5"))
+            .put("headers", CustomHeaders.toJson(CustomHeaders.normalize(headers)))
         if (signup) request(candidate, "/users/create", JSONObject()
             .put("username", username.trim()).put("password", candidate.getString("key")), "POST")
         request(candidate, "/users/auth") // Verify before replacing a working account.
+        save(candidate)
+    }
+
+    /** Replaces the connected account's custom headers after checking the server still accepts the account. */
+    @Synchronized fun updateHeaders(headers: List<Pair<String, String>>) {
+        val candidate = JSONObject((account() ?: error("Log in first")).toString())
+            .put("headers", CustomHeaders.toJson(CustomHeaders.normalize(headers)))
+        request(candidate, "/users/auth")
+        save(candidate)
+    }
+
+    private fun save(account: JSONObject) {
         val output = credentials.startWrite()
-        try { output.write(candidate.toString().toByteArray()); credentials.finishWrite(output) }
+        try { output.write(account.toString().toByteArray()); credentials.finishWrite(output) }
         catch (e: Exception) { credentials.failWrite(output); throw e }
     }
 
@@ -502,6 +518,7 @@ class SyncRepository(private val context: Context) {
     private fun request(account: JSONObject, path: String, body: JSONObject? = null, method: String = "PUT"): JSONObject {
         val conn = connection(URL(account.getString("server") + path))
         try {
+            CustomHeaders.apply(conn, CustomHeaders.fromJson(account.optJSONArray("headers")))
             conn.setRequestProperty("x-auth-user", account.getString("username"))
             conn.setRequestProperty("x-auth-key", account.getString("key"))
             if (body != null) {
@@ -523,6 +540,8 @@ class SyncRepository(private val context: Context) {
         repeat(4) {
             require(url.protocol == "https" && url.userInfo == null) { "Unsafe cover redirect" }
             val connection = connection(url)
+            account()?.takeIf { OpdsHttp.sameOrigin(it.getString("server"), url.toString()) }
+                ?.let { CustomHeaders.apply(connection, CustomHeaders.fromJson(it.optJSONArray("headers"))) }
             val status = try { connection.responseCode } catch (e: Exception) { connection.disconnect(); throw e }
             if (status !in listOf(301, 302, 303, 307, 308)) return connection
             val next = connection.getHeaderField("Location")
