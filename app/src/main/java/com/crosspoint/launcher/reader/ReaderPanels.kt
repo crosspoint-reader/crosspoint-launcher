@@ -135,7 +135,7 @@ fun ReaderPanelScreen(host: ReaderPanelHost, panel: ReaderPanel, navigate: (Read
         fun Setting(setting: ReaderSettings.Setting) {
             version // Re-read the preference after every change.
             when {
-                setting.toggle -> ToggleRow(setting.title, setting.icon, settings.on(setting)) {
+                setting.toggle -> ToggleRow(setting.title, setting.icon, settings.on(setting), locked = settings.locked(setting)) {
                     settings.set(setting, 1 - settings.index(setting)); changed(setting)
                 }
                 else -> ActionRow(setting.title, settings.label(setting), setting.icon) { navigate(choice(setting)) }

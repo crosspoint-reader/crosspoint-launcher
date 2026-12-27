@@ -61,6 +61,7 @@ fun Pressable(
     modifier: Modifier = Modifier,
     onLongClick: (() -> Unit)? = null,
     cornerRadius: Dp = CrossPointTheme.metrics.cornerRadius,
+    enabled: Boolean = true,
     content: @Composable () -> Unit
 ) {
     val interaction = remember { MutableInteractionSource() }
@@ -68,6 +69,7 @@ fun Pressable(
         modifier = modifier
             .clip(RoundedCornerShape(cornerRadius))
             .combinedClickable(
+                enabled = enabled,
                 interactionSource = interaction,
                 indication = null,
                 onClick = onClick,

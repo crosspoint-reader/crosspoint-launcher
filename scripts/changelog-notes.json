@@ -1,4 +1,13 @@
 {
+  "1.6.1": {
+    "New": [],
+    "Improved": [
+      "Hyphenation now shows as off and unavailable while Focus Reading is on, because the two can't work together. Your choice comes back when you turn Focus Reading off."
+    ],
+    "Fixed": [
+      "Fixed book pages shifting to the left, cutting off the start of every line, in chapters that open with a centered, indented heading or paragraph. It was most noticeable on larger screens."
+    ]
+  },
   "1.6.0": {
     "New": [
       "Bookmarks in the reader. Long-press a bookmark to rename or delete it, and sync bookmarks with your CrossPoint Sync account using the reader's Sync button.",

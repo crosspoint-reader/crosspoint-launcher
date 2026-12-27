@@ -96,11 +96,14 @@ class IntegrationChecks : Instrumentation() {
             }
             entry("META-INF/container.xml", "<container><rootfiles><rootfile full-path='book.opf'/></rootfiles></container>")
             entry("book.opf", "<package><metadata><title>Reader Check</title></metadata><manifest><item id='a' href='a.xhtml' media-type='application/xhtml+xml'/><item id='b' href='b.xhtml' media-type='application/xhtml+xml'/></manifest><spine><itemref idref='a'/><itemref idref='b'/></spine></package>")
+            // Varied words wrap every paragraph differently, so at any screen width some long word meets a line end.
+            val words = "the reader of a book keeps this chapter while other people walked slowly through extraordinary requirements and considered several possibilities about understanding language before returning home".split(" ")
+            val random = java.util.Random(7)
             entry("a.xhtml", "<html><body>" + (1..80).joinToString("") {
                 val label = if (it == 1) "<a href='b.xhtml#note'>Paragraph 1</a>" else "Paragraph $it"
-                "<p>$label. The native reader keeps just this chapter in memory, notwithstanding extraordinarily incomprehensible internationalization requirements.</p>"
+                "<p>$label. ${List(30) { words[random.nextInt(words.size)] }.joinToString(" ")}. The native reader keeps just this chapter in memory, notwithstanding extraordinarily incomprehensible internationalization requirements.</p>"
             } + "</body></html>")
-            entry("b.xhtml", "<html><body><h1>Last chapter</h1><p id='note'>The end.</p>" +
+            entry("b.xhtml", "<html><body><h1 style='text-align: center; margin-left: 20%'>Last chapter</h1><p id='note'>The end.</p>" +
                 (1..20).joinToString("") { "<h2>Heading $it</h2><p>${"Paragraph text for layout. ".repeat(12)}</p>" } +
                 "<p style='break-before: page'>Forced page</p></body></html>")
         }
@@ -150,6 +153,9 @@ class IntegrationChecks : Instrumentation() {
         runOnMainSync {
             val view = views(activity.window.decorView).filterIsInstance<android.widget.TextView>().maxBy { it.text.length }
             val layout = view.layout
+            // The cursor starts on the centered, indented heading; following it must not cut off the start of every line.
+            check(layout.getParagraphLeft(0) > 0 && layout.getParagraphAlignment(0) == android.text.Layout.Alignment.ALIGN_CENTER) { "Check heading is not centered with a margin" }
+            check(view.scrollX == 0 && view.scrollY == 0) { "Page text shifted by ${view.scrollX},${view.scrollY}" }
             val text = view.text.toString()
             val pages = activity.javaClass.getDeclaredField("pages").apply { isAccessible = true }.get(activity) as IntArray
             check(pages.size > 2 && layout.getLineStart(pages.last()) == text.indexOf("Forced page"))
@@ -320,6 +326,8 @@ class IntegrationChecks : Instrumentation() {
             val margin = (40 * metrics.density).toInt()
             check(view.paddingLeft == margin && view.paddingRight == margin && view.paddingTop == margin && view.paddingBottom == margin) { "Screen margin not applied to every edge" }
             check(!view.paint.isAntiAlias) { "Anti-aliasing toggle not applied" }
+            check(view.hyphenationFrequency == android.text.Layout.HYPHENATION_FREQUENCY_NONE) { "Focus reading left hyphenation on" }
+            check(readerPrefs.getInt("hyphenation", 0) == 1) { "Focus reading lost the hyphenation choice" }
             // Aliased text draws only solid pixels; anti-aliased text has grey edges.
             fun greyPixels(antiAlias: Boolean): Int {
                 view.paint.isAntiAlias = antiAlias
@@ -335,16 +343,13 @@ class IntegrationChecks : Instrumentation() {
             check(smooth > aliased * 3 && smooth > 200) { "Anti-aliasing has no visible effect: $smooth grey pixels on vs $aliased off" }
             val spans = view.text as android.text.Spanned
             check(spans.getSpans(0, spans.length, android.text.style.LeadingMarginSpan::class.java).isNotEmpty()) { "Paragraph indent missing" }
-            // Every glyph stays inside the text width (trailing spaces don't count, they're invisible).
-            fun glyphRight(line: Int): Float {
-                var last = layout.getLineEnd(line) - 1
-                while (last > layout.getLineStart(line) && content[last].isWhitespace()) last--
-                return layout.getPrimaryHorizontal(last) + view.paint.measureText(content, last, last + 1)
-            }
-            check((0 until layout.lineCount).all { glyphRight(it) <= layout.width + 1 }) {
-                "A line runs past the right margin: " + (0 until layout.lineCount).filter { glyphRight(it) > layout.width + 1 }.take(3)
-                    .joinToString { "line $it right=${glyphRight(it)} width=${layout.width} '${content.substring(layout.getLineStart(it), layout.getLineEnd(it)).take(30)}'" }
-            }
+            // Nothing is drawn in the right margin. Layout metrics can report justified lines as wider than they are drawn.
+            val edge = view.width - view.paddingRight + 3
+            val drawn = android.graphics.Bitmap.createBitmap(view.width, minOf(view.height, 3000), android.graphics.Bitmap.Config.ARGB_8888)
+            android.graphics.Canvas(drawn).apply { drawColor(android.graphics.Color.WHITE); view.draw(this) }
+            val strip = IntArray((drawn.width - edge) * drawn.height).also { drawn.getPixels(it, 0, drawn.width - edge, edge, 0, drawn.width - edge, drawn.height) }
+            drawn.recycle()
+            check(strip.none { it and 0xff < 128 }) { "Text runs past the right margin" }
             check(spans.getSpans(0, spans.length, android.text.style.ScaleXSpan::class.java).isNotEmpty()) { "Word spacing missing" }
             check(spans.getSpans(0, spans.length, android.text.style.StyleSpan::class.java).isNotEmpty()) { "Focus reading missing" }
             // Wrapped lines with a space to stretch (a lone long word or hyphen fragment can't be justified).
@@ -360,10 +365,20 @@ class IntegrationChecks : Instrumentation() {
                 check(view.justificationMode == android.graphics.text.LineBreaker.JUSTIFICATION_MODE_NONE &&
                     wrapped.any { layout.getLineWidth(it) < width - 2 }) { "Expected ragged-right selectable text on Android 10/11" }
             }
-            // A break with letters on both sides only happens inside a hyphenated word.
-            fun midWord(line: Int) = layout.getLineEnd(line).let { end -> end in 1 until content.length && content[end - 1].isLetter() && content[end].isLetter() }
-            check((0 until layout.lineCount).any(::midWord)) { "Hyphenation did not hyphenate any line" }
         }
+        // A break with letters on both sides is a hyphenated word, or one too long for its line, which is split either way.
+        // Focus reading stays off, since it turns hyphenation off.
+        fun splitWords(hyphenation: Int): Int {
+            var count = 0
+            layoutWith("paragraph_alignment" to 0, "hyphenation" to hyphenation, "font_size" to 30) { view ->
+                val layout = view.layout!!
+                val content = view.text.toString()
+                count = (0 until layout.lineCount).count { line -> layout.getLineEnd(line).let { end -> end in 1 until content.length && content[end - 1].isLetter() && content[end].isLetter() } }
+            }
+            return count
+        }
+        val split = splitWords(1); val unhyphenated = splitWords(0)
+        check(split > unhyphenated) { "Hyphenation did not hyphenate any line: $split split words on, $unhyphenated off" }
         layoutWith("character_spacing" to 2) { view -> check(view.letterSpacing == 0.05f) { "Character spacing not applied" } }
         layoutWith("paragraph_alignment" to 1, "hyphenation" to 0, "font_size" to 30) { view ->
             val layout = view.layout!!

@@ -30,6 +30,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.Role
@@ -480,8 +481,8 @@ internal fun SelectRow(title: String, subtitle: String, selected: Boolean, onCli
 }
 
 @Composable
-internal fun ToggleRow(title: String, icon: String, enabled: Boolean, onToggle: () -> Unit) {
-    Pressable(onClick = onToggle, modifier = Modifier.fillMaxWidth()) {
+internal fun ToggleRow(title: String, icon: String, enabled: Boolean, locked: Boolean = false, onToggle: () -> Unit) {
+    Pressable(onClick = onToggle, enabled = !locked, modifier = Modifier.fillMaxWidth().alpha(if (locked) 0.4f else 1f)) {
         Row(
             Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(vertical = 10.dp, horizontal = 6.dp),
             verticalAlignment = Alignment.CenterVertically

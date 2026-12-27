@@ -31,7 +31,9 @@ class ReaderSettings(private val prefs: SharedPreferences) {
     fun index(setting: Setting): Int = setting.values.indexOf(prefs.getInt(setting.key, setting.values[setting.default]))
         .takeIf { it >= 0 } ?: setting.default
     operator fun get(setting: Setting): Int = setting.values[index(setting)]
-    fun on(setting: Setting) = get(setting) != 0
+    fun on(setting: Setting): Boolean = get(setting) != 0 && !locked(setting)
+    /** Android can't hyphenate the partly bold words of Focus Reading, so Hyphenation is off meanwhile; the choice is kept. */
+    fun locked(setting: Setting): Boolean = setting == HYPHENATION && on(FOCUS_READING)
     fun set(setting: Setting, index: Int) = prefs.edit().putInt(setting.key, setting.values[index.coerceIn(0, setting.values.lastIndex)]).apply()
     fun label(setting: Setting) = setting.labels[index(setting)]
 

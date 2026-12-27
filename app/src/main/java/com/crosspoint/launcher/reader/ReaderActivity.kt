@@ -214,7 +214,12 @@ class ReaderActivity : ComponentActivity(), ReaderPanelHost {
         }
         status = TextView(this).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END; setPadding(16, 4, 16, 4); text = "Opening book…" }
         controls.addView(status)
-        text = TextView(this).apply {
+        // Selectable text scrolls itself to its cursor, which starts at offset 0. In a chapter opening with a centered
+        // paragraph that has a left margin, Android gets that wrong and shifts every page left by half the margin.
+        // The text always fits its own view (only the ScrollView scrolls), so it never needs to move.
+        text = object : TextView(this) {
+            override fun scrollTo(x: Int, y: Int) = super.scrollTo(0, 0)
+        }.apply {
             // Internal links are handled by the reader's gesture detector.
             linksClickable = false
             // Long press selects text with native handles; the toolbar offers the firmware's Look Up, Clip and Bookmark.
