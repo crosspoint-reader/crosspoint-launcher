@@ -249,6 +249,12 @@ class IntegrationChecks : Instrumentation() {
         fun readerViews() = views(activity.window.decorView).let { all ->
             all.filterIsInstance<android.widget.TextView>().maxByOrNull { it.text.length }!! to all.filterIsInstance<android.widget.ScrollView>().single()
         }
+        // Hiding the controls resizes the page, which then holds on to the old page's first line, not the new one's.
+        // Turning a page once that has settled makes the page's first line the place to keep.
+        Thread.sleep(500); waitForIdleSync()
+        runOnMainSync {
+            for (action in listOf(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.ACTION_UP)) activity.dispatchKeyEvent(android.view.KeyEvent(action, android.view.KeyEvent.KEYCODE_PAGE_DOWN))
+        }
         runOnMainSync { val (reader, scroll) = readerViews(); anchorOffset = reader.layout.getLineStart(reader.layout.getLineForVertical(scroll.scrollY)) }
         for (size in listOf(28, 20, 28)) {
             readerPrefs.edit().putInt("font_size", size).commit()
@@ -314,6 +320,19 @@ class IntegrationChecks : Instrumentation() {
         layoutWith("font_hinting" to 0, "text_anti_aliasing" to 1) { view ->
             check(view.paint.hinting == android.graphics.Paint.HINTING_OFF && view.paint.isAntiAlias)
         }
+        // Selection and links use the layout's positions, which must match the justified line: its last letter ends at the
+        // margin. (From Android 15 the system justifies the text, and its positions are still the unjustified ones.)
+        fun checkJustified(view: android.widget.TextView) {
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.VANILLA_ICE_CREAM) return
+            val layout = view.layout!!
+            for (line in 0 until layout.lineCount - 1) {
+                val shown = view.text.substring(layout.getLineStart(line), layout.getLineEnd(line))
+                val afterLast = layout.getLineStart(line) + shown.trimEnd().length
+                if (shown.endsWith('\n') || ' ' !in shown.trim() || afterLast == layout.getLineEnd(line)) continue
+                check(layout.width - layout.getPrimaryHorizontal(afterLast) in -0.5f..2f) { "Line $line ends at ${layout.getPrimaryHorizontal(afterLast)}, not ${layout.width}" }
+            }
+        }
+        for (size in listOf(14, 18, 23)) layoutWith("paragraph_alignment" to 0, "font_size" to size) { checkJustified(it) }
         val metrics = targetContext.resources.displayMetrics
         layoutWith("paragraph_alignment" to 0, "hyphenation" to 1, "font_size" to 30, "line_spacing" to 3,
             "screen_margin" to 40, "paragraph_indent" to 4, "word_spacing" to 150, "focus_reading" to 1, "text_anti_aliasing" to 0,
@@ -343,13 +362,13 @@ class IntegrationChecks : Instrumentation() {
             check(smooth > aliased * 3 && smooth > 200) { "Anti-aliasing has no visible effect: $smooth grey pixels on vs $aliased off" }
             val spans = view.text as android.text.Spanned
             check(spans.getSpans(0, spans.length, android.text.style.LeadingMarginSpan::class.java).isNotEmpty()) { "Paragraph indent missing" }
-            // Nothing is drawn in the right margin. Layout metrics can report justified lines as wider than they are drawn.
-            val edge = view.width - view.paddingRight + 3
-            val drawn = android.graphics.Bitmap.createBitmap(view.width, minOf(view.height, 3000), android.graphics.Bitmap.Config.ARGB_8888)
-            android.graphics.Canvas(drawn).apply { drawColor(android.graphics.Color.WHITE); view.draw(this) }
-            val strip = IntArray((drawn.width - edge) * drawn.height).also { drawn.getPixels(it, 0, drawn.width - edge, edge, 0, drawn.width - edge, drawn.height) }
+            // No line is drawn wider than the text area. The layout is drawn directly, because the view clips at its padding and
+            // would hide the cut-off ends.
+            val drawn = android.graphics.Bitmap.createBitmap(layout.width + 200, minOf(layout.height, 3000), android.graphics.Bitmap.Config.ARGB_8888)
+            android.graphics.Canvas(drawn).apply { drawColor(android.graphics.Color.WHITE); layout.draw(this) }
+            val strip = IntArray(197 * drawn.height).also { drawn.getPixels(it, 0, 197, layout.width + 3, 0, 197, drawn.height) }
             drawn.recycle()
-            check(strip.none { it and 0xff < 128 }) { "Text runs past the right margin" }
+            check(strip.none { it and 0xff < 128 }) { "Text runs past the right margin and is cut off" }
             check(spans.getSpans(0, spans.length, android.text.style.ScaleXSpan::class.java).isNotEmpty()) { "Word spacing missing" }
             check(spans.getSpans(0, spans.length, android.text.style.StyleSpan::class.java).isNotEmpty()) { "Focus reading missing" }
             // Wrapped lines with a space to stretch (a lone long word or hyphen fragment can't be justified).
@@ -357,14 +376,8 @@ class IntegrationChecks : Instrumentation() {
                 layout.getLineEnd(it) < content.length && content[layout.getLineEnd(it) - 1] != '\n' &&
                     content.substring(layout.getLineStart(it), layout.getLineEnd(it)).trim().contains(' ')
             }
-            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
-                check(wrapped.isNotEmpty() && wrapped.all { layout.getLineWidth(it) >= width - 2 }) {
-                    "Justified lines do not fill the text width"
-                }
-            } else {
-                check(view.justificationMode == android.graphics.text.LineBreaker.JUSTIFICATION_MODE_NONE &&
-                    wrapped.any { layout.getLineWidth(it) < width - 2 }) { "Expected ragged-right selectable text on Android 10/11" }
-            }
+            check(wrapped.isNotEmpty() && wrapped.all { layout.getLineWidth(it) >= width - 2 }) { "Justified lines do not fill the text width" }
+            checkJustified(view)
         }
         // A break with letters on both sides is a hyphenated word, or one too long for its line, which is split either way.
         // Focus reading stays off, since it turns hyphenation off.

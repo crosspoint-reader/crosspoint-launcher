@@ -1,4 +1,11 @@
 {
+  "1.6.2": {
+    "New": [],
+    "Improved": [],
+    "Fixed": [
+      "Fixed Justified text on Android 14 and earlier. Lines now line up on both sides, and their ends are no longer cut off at the right margin."
+    ]
+  },
   "1.6.1": {
     "New": [],
     "Improved": [

@@ -214,12 +214,7 @@ class ReaderActivity : ComponentActivity(), ReaderPanelHost {
         }
         status = TextView(this).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END; setPadding(16, 4, 16, 4); text = "Opening book…" }
         controls.addView(status)
-        // Selectable text scrolls itself to its cursor, which starts at offset 0. In a chapter opening with a centered
-        // paragraph that has a left margin, Android gets that wrong and shifts every page left by half the margin.
-        // The text always fits its own view (only the ScrollView scrolls), so it never needs to move.
-        text = object : TextView(this) {
-            override fun scrollTo(x: Int, y: Int) = super.scrollTo(0, 0)
-        }.apply {
+        text = ReaderTextView(this).apply {
             // Internal links are handled by the reader's gesture detector.
             linksClickable = false
             // Long press selects text with native handles; the toolbar offers the firmware's Look Up, Clip and Bookmark.
@@ -835,11 +830,7 @@ class ReaderActivity : ComponentActivity(), ReaderPanelHost {
         text.setPadding(margin, margin, margin, margin)
         val alignment = settings[S.ALIGNMENT]
         // Book's style (4) falls back to justified text, as on the firmware.
-        // Before Android 12 the selectable text's DynamicLayout breaks lines for justification (letting them run a
-        // little wide, to be squeezed) but never draws them justified, so lines overflow the right margin. There,
-        // lay out ragged-right instead.
-        // ponytail: true justification on Android 11 needs a non-selectable StaticLayout while not selecting.
-        val justify = (alignment == 0 || alignment == 4) && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S
+        val justify = alignment == 0 || alignment == 4
         text.justificationMode = if (justify) android.graphics.text.LineBreaker.JUSTIFICATION_MODE_INTER_WORD else android.graphics.text.LineBreaker.JUSTIFICATION_MODE_NONE
         text.gravity = Gravity.TOP or when (alignment) { 2 -> Gravity.CENTER_HORIZONTAL; 3 -> Gravity.END; else -> Gravity.START }
         val hyphenate = settings.on(S.HYPHENATION)
