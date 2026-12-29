@@ -36,6 +36,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.crosspoint.launcher.data.CustomHeaders
 import com.crosspoint.launcher.model.OpdsServer
 import com.crosspoint.launcher.ui.components.BodyText
 import com.crosspoint.launcher.ui.components.ScreenHeader
@@ -131,6 +132,8 @@ private fun OpdsServerEditor(
     var url by remember { mutableStateOf(server.url) }
     var username by remember { mutableStateOf(server.username) }
     var password by remember { mutableStateOf(server.password) }
+    val headerNames = remember { androidx.compose.runtime.mutableStateListOf(*Array(CustomHeaders.MAX) { server.headers.getOrNull(it)?.first.orEmpty() }) }
+    val headerValues = remember { androidx.compose.runtime.mutableStateListOf(*Array(CustomHeaders.MAX) { server.headers.getOrNull(it)?.second.orEmpty() }) }
     var error by remember { mutableStateOf<String?>(null) }
 
     Column(Modifier.fillMaxSize().padding(top = topPad).imePadding()) {
@@ -139,8 +142,10 @@ private fun OpdsServerEditor(
                 val valid = runCatching {
                     val parsed = java.net.URL(url.trim())
                     require(parsed.protocol in listOf("http", "https") && parsed.host.isNotBlank() && parsed.userInfo == null) { "Enter an HTTP or HTTPS catalog URL" }
+                    CustomHeaders.normalize(headerNames.zip(headerValues))
                 }
-                if (valid.isSuccess) onSave(server.copy(name = name.trim(), url = url.trim(), username = username.trim(), password = password))
+                if (valid.isSuccess) onSave(server.copy(name = name.trim(), url = url.trim(), username = username.trim(), password = password,
+                    headers = valid.getOrThrow()))
                 else error = valid.exceptionOrNull()?.message ?: "Invalid catalog URL"
             }) {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.height(48.dp).padding(horizontal = 8.dp)) {
@@ -161,6 +166,11 @@ private fun OpdsServerEditor(
             item { Field("Server URL", url, { url = it }, hint = "https://example.com/opds") }
             item { Field("Username", username, { username = it }, hint = "optional") }
             item { Field("Password", password, { password = it }, hint = "optional", isPassword = true) }
+            item { BodyText("Custom headers · sent only to this server, e.g. Cloudflare Access", muted = true, size = 14, maxLines = 2, modifier = Modifier.padding(top = 8.dp)) }
+            for (i in 0 until CustomHeaders.MAX) {
+                item { Field("Header ${i + 1} Name", headerNames[i], { headerNames[i] = it }, hint = if (i == 0) "CF-Access-Client-Id" else "CF-Access-Client-Secret") }
+                item { Field("Header ${i + 1} Value", headerValues[i], { headerValues[i] = it }, hint = "optional", isPassword = true) }
+            }
 
             if (!isNew) item {
                 Pressable(onClick = { onDelete(server.id) }, modifier = Modifier.fillMaxWidth()) {

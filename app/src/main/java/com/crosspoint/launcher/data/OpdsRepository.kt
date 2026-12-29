@@ -45,6 +45,7 @@ class OpdsRepository(private val context: Context) {
     suspend fun upsert(server: OpdsServer) {
         val url = URL(server.url)
         require(url.protocol in listOf("http", "https") && url.host.isNotBlank() && url.userInfo == null) { "Enter an HTTP or HTTPS catalog URL" }
+        CustomHeaders.normalize(server.headers)
         val list = currentServers().toMutableList()
         val idx = list.indexOfFirst { it.id == server.id }
         if (idx >= 0) { if (list[idx] != server) http.clear(list[idx]); list[idx] = server } else list.add(server)
@@ -68,6 +69,7 @@ class OpdsRepository(private val context: Context) {
                 put("username", s.username)
                 // Lightly obfuscated (base64); not strong encryption — matches reader's intent.
                 put("password", Base64.encodeToString(s.password.toByteArray(), Base64.NO_WRAP))
+                if (s.headers.isNotEmpty()) put("headers", CustomHeaders.toJson(s.headers))
             })
         }
         dataStore.edit { it[key] = arr.toString() }
@@ -86,7 +88,8 @@ class OpdsRepository(private val context: Context) {
                     username = o.optString("username"),
                     password = o.optString("password").let {
                         runCatching { String(Base64.decode(it, Base64.NO_WRAP)) }.getOrDefault(it)
-                    }
+                    },
+                    headers = CustomHeaders.fromJson(o.optJSONArray("headers"))
                 )
             }
         }.getOrDefault(emptyList())

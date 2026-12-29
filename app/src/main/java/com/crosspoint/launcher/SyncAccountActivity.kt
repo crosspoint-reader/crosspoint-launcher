@@ -15,6 +15,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.lifecycleScope
+import com.crosspoint.launcher.data.CustomHeaders
 import com.crosspoint.launcher.data.SyncRepository
 import kotlinx.coroutines.*
 
@@ -55,6 +56,31 @@ class SyncAccountActivity : ComponentActivity() {
         val intro = label("Sync your reading, see your stats,\nand fill in book covers.").apply { gravity = Gravity.CENTER }
         val formGap = View(this).also { root.addView(it, LinearLayout.LayoutParams(1, dp(24))) }
         var server = sync.server
+        var headers = sync.headers
+        /** Server address (optional) plus two custom header rows, e.g. for Cloudflare Access. */
+        fun serverDialog(title: String, showAddress: Boolean, onSave: (String, List<Pair<String, String>>) -> Unit) {
+            val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), 0) }
+            fun input(hint: String, value: String, type: Int) = EditText(this).also {
+                it.hint = hint; it.contentDescription = hint; it.setSingleLine(true); it.textSize = 15f
+                it.inputType = InputType.TYPE_CLASS_TEXT or type; it.isSaveEnabled = false; it.setText(value); box.addView(it)
+            }
+            val address = if (showAddress) input("Server address", server, InputType.TYPE_TEXT_VARIATION_URI) else null
+            box.addView(TextView(this).apply {
+                text = "Custom headers · sent only to the sync server, e.g. Cloudflare Access"; textSize = 13f; setPadding(0, dp(10), 0, dp(2))
+            })
+            val rows = (0 until CustomHeaders.MAX).map { i ->
+                input("Header ${i + 1} name", headers.getOrNull(i)?.first.orEmpty(), InputType.TYPE_TEXT_VARIATION_NORMAL) to
+                    input("Header ${i + 1} value", headers.getOrNull(i)?.second.orEmpty(), InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD)
+            }
+            val dialog = AlertDialog.Builder(this).setTitle(title).setView(ScrollView(this).apply { addView(box) })
+                .setPositiveButton("Save", null).setNegativeButton("Cancel", null).show()
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val entered = rows.map { (n, v) -> n.text.toString() to v.text.toString() }
+                val valid = runCatching { CustomHeaders.normalize(entered) }
+                valid.onSuccess { onSave(address?.text?.toString()?.trim() ?: server, it); dialog.dismiss() }
+                    .onFailure { Toast.makeText(this, it.message ?: "Invalid header", Toast.LENGTH_LONG).show() }
+            }
+        }
         val form = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; root.addView(this) }
         fun field(hint: String, value: String, secret: Boolean = false) = EditText(this).also {
             it.hint = hint; it.contentDescription = hint; it.setSingleLine(true); it.textSize = 16f
@@ -71,7 +97,7 @@ class SyncAccountActivity : ComponentActivity() {
             controls.forEach { it.isEnabled = false }; status.text = "Connecting…"
             lifecycleScope.launch {
                 try {
-                    withContext(Dispatchers.IO) { sync.connect(server, user, secret, signup) }
+                    withContext(Dispatchers.IO) { sync.connect(server, user, secret, signup, headers) }
                     password.text.clear(); complete()
                 } catch (e: CancellationException) { throw e
                 } catch (e: Exception) { status.text = e.message ?: "Could not connect"
@@ -86,9 +112,7 @@ class SyncAccountActivity : ComponentActivity() {
         val note = label("Optional · Connect later in Settings.", 13f).apply { gravity = Gravity.CENTER }
         val serverRow = row()
         button(serverRow, "Change server") {
-            val address = EditText(this).apply { setSingleLine(true); setText(server); inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI }
-            AlertDialog.Builder(this).setTitle("Sync server").setView(address)
-                .setPositiveButton("Save") { _, _ -> server = address.text.toString().trim() }.setNegativeButton("Cancel", null).show()
+            serverDialog("Sync server", true) { address, rows -> server = address; headers = rows }
         }.apply { background = null; textSize = 13f }
         val accountRow = row()
         if (sync.connected && !intent.getBooleanExtra("reauthenticate", false)) {
@@ -102,6 +126,18 @@ class SyncAccountActivity : ComponentActivity() {
                         status.text = "${stats.getInt("books_finished")} finished · ${stats.getInt("pages_read")} estimated pages\n${stats.getInt("reading_days")} reading days"
                     } catch (e: CancellationException) { throw e
                     } catch (e: Exception) { status.text = e.message }
+                }
+            }
+            button(accountRow, "Headers") {
+                serverDialog("Custom headers", false) { _, rows ->
+                    status.text = "Checking…"
+                    lifecycleScope.launch {
+                        try {
+                            withContext(Dispatchers.IO) { sync.updateHeaders(rows) }
+                            headers = rows; status.text = "Custom headers saved"
+                        } catch (e: CancellationException) { throw e
+                        } catch (e: Exception) { status.text = e.message ?: "Could not save headers" }
+                    }
                 }
             }
             button(accountRow, "Disconnect") { lifecycleScope.launch { withContext(Dispatchers.IO) { sync.disconnect() }; recreate() } }

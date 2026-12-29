@@ -122,7 +122,9 @@ data class OpdsServer(
     val name: String,
     val url: String,
     val username: String = "",
-    val password: String = ""
+    val password: String = "",
+    /** Up to two custom request headers, sent only to this catalog's own origin. */
+    val headers: List<Pair<String, String>> = emptyList()
 )
 
 /** A catalog link, including acquisition and lending information. */
