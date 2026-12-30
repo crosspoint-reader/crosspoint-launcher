@@ -6,6 +6,12 @@ import android.app.role.RoleManager
 import android.content.ComponentName
 import android.content.Intent
 import android.os.Bundle
+import android.view.KeyEvent
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.lifecycle.lifecycleScope
+import com.crosspoint.launcher.reader.ReaderSettings
+import kotlinx.coroutines.launch
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -34,6 +40,22 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 
 class MainActivity : ComponentActivity() {
+
+    internal var activeList: LazyListState? = null
+    private val readerSettings by lazy { ReaderSettings(getSharedPreferences("reader", MODE_PRIVATE)) }
+
+    /** Handle both edges of a press before Android adjusts volume or moves focus. */
+    @android.annotation.SuppressLint("RestrictedApi")
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val list = activeList
+        if (list == null || (!list.canScrollForward && !list.canScrollBackward)) return super.dispatchKeyEvent(event)
+        val direction = readerSettings.sideButton(event.keyCode) ?: return super.dispatchKeyEvent(event)
+        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+            val height = list.layoutInfo.viewportSize.height
+            lifecycleScope.launch { list.scrollBy(direction * height.toFloat()) }
+        }
+        return true
+    }
 
     // Lets HOME-button re-entry reset navigation back to the home screen.
     private val homeResetSignal = mutableIntStateOf(0)

@@ -1,6 +1,16 @@
 package com.crosspoint.launcher
 
 import android.app.Instrumentation
+import android.view.KeyEvent
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import com.crosspoint.launcher.reader.ReaderSettings
+import com.crosspoint.launcher.ui.components.ScrollList
 import android.content.Intent
 import android.view.accessibility.AccessibilityNodeInfo
 import com.crosspoint.launcher.data.SettingsRepository
@@ -40,10 +50,52 @@ object HomeGestureChecks {
                 command("input keyevent KEYCODE_BACK")
             }
             waitText("Browse Books")
+            checkListKeys(test, activity as MainActivity)
         } finally {
             test.runOnMainSync { activity.finish() }
             runBlocking { repo.setSearchGesture(original) }
             prefs.edit().putBoolean("complete", completed).putBoolean("permissions_complete", permissions).commit()
+        }
+    }
+
+    private fun checkListKeys(test: Instrumentation, activity: MainActivity) {
+        val prefs = activity.getSharedPreferences("reader", 0)
+        val setting = ReaderSettings.VOLUME_KEYS
+        val original = prefs.all[setting.key] as? Int
+        val list = LazyListState()
+        fun press(code: Int) {
+            test.runOnMainSync {
+                for (action in listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) {
+                    check(activity.dispatchKeyEvent(KeyEvent(action, code)))
+                }
+            }
+            test.waitForIdleSync()
+        }
+        try {
+            test.runOnMainSync {
+                activity.setContent {
+                    Box {
+                        ScrollList(Modifier.height(200.dp), state = list) {
+                            items(30) { Spacer(Modifier.height(50.dp)) }
+                        }
+                    }
+                }
+            }
+            check((1..100).any { Thread.sleep(20); list.canScrollForward }) { "List did not load" }
+            prefs.edit().putInt(setting.key, 0).apply()
+            press(KeyEvent.KEYCODE_VOLUME_UP)
+            check(!list.canScrollBackward)
+            press(KeyEvent.KEYCODE_VOLUME_DOWN)
+            check(list.firstVisibleItemIndex in 3..4)
+            press(KeyEvent.KEYCODE_PAGE_UP)
+            check(!list.canScrollBackward)
+            prefs.edit().putInt(setting.key, 1).apply()
+            press(KeyEvent.KEYCODE_VOLUME_UP)
+            check(list.canScrollBackward)
+        } finally {
+            val editor = prefs.edit()
+            if (original == null) editor.remove(setting.key) else editor.putInt(setting.key, original)
+            editor.apply()
         }
     }
 }
