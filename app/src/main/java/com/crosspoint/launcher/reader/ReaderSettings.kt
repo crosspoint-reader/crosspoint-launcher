@@ -2,6 +2,7 @@ package com.crosspoint.launcher.reader
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.view.KeyEvent
 import androidx.core.content.res.ResourcesCompat
 import com.crosspoint.launcher.R
 import android.graphics.Typeface
@@ -36,6 +37,26 @@ class ReaderSettings(private val prefs: SharedPreferences) {
     fun locked(setting: Setting): Boolean = setting == HYPHENATION && on(FOCUS_READING)
     fun set(setting: Setting, index: Int) = prefs.edit().putInt(setting.key, setting.values[index.coerceIn(0, setting.values.lastIndex)]).apply()
     fun label(setting: Setting) = setting.labels[index(setting)]
+
+    /** Side buttons (volume keys per the layout setting, or page keys): direction, or null when not a reader button. */
+    fun sideButton(keyCode: Int): Int? = when (keyCode) {
+        KeyEvent.KEYCODE_PAGE_DOWN -> 1
+        KeyEvent.KEYCODE_PAGE_UP -> -1
+        KeyEvent.KEYCODE_VOLUME_UP, KeyEvent.KEYCODE_VOLUME_DOWN -> volumeKey(keyCode)
+        else -> null
+    }
+
+    /** Volume keys follow the firmware's side-button layout; null leaves them to the system volume. */
+    private fun volumeKey(keyCode: Int): Int? {
+        val up = keyCode == KeyEvent.KEYCODE_VOLUME_UP
+        return when (index(VOLUME_KEYS)) {
+            0 -> if (up) -1 else 1
+            1 -> if (up) 1 else -1
+            3 -> 1
+            4 -> -1
+            else -> null
+        }
+    }
 
     var fontFamily: String
         get() = prefs.getString("font_family", null)?.let { LEGACY_FONTS[it] ?: it } ?: BUNDLED_FONTS.keys.first()

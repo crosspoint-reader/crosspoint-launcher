@@ -1279,18 +1279,6 @@ class ReaderActivity : ComponentActivity(), ReaderPanelHost {
     }
 
 
-    /** Volume keys follow the firmware's side-button layout; null leaves them to the system volume. */
-    private fun volumeKey(keyCode: Int): Int? {
-        val up = keyCode == KeyEvent.KEYCODE_VOLUME_UP
-        return when (settings.index(S.VOLUME_KEYS)) {
-            0 -> if (up) -1 else 1
-            1 -> if (up) 1 else -1
-            3 -> 1
-            4 -> -1
-            else -> null
-        }
-    }
-
     // Reader keys reach the reader before the selectable text view, which would otherwise take page keys.
     @android.annotation.SuppressLint("RestrictedApi") // Public Android callback; retain ComponentActivity dispatch for other keys.
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
@@ -1299,23 +1287,15 @@ class ReaderActivity : ComponentActivity(), ReaderPanelHost {
         return super.dispatchKeyEvent(event)
     }
 
-    /** Side buttons (volume keys per the layout setting, or page keys): direction, or null when not a reader button. */
-    private fun sideButton(keyCode: Int): Int? = when (keyCode) {
-        KeyEvent.KEYCODE_PAGE_DOWN -> 1
-        KeyEvent.KEYCODE_PAGE_UP -> -1
-        KeyEvent.KEYCODE_VOLUME_UP, KeyEvent.KEYCODE_VOLUME_DOWN -> volumeKey(keyCode)
-        else -> null
-    }
-
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
-        val direction = sideButton(keyCode) ?: return super.onKeyDown(keyCode, event)
+        val direction = settings.sideButton(keyCode) ?: return super.onKeyDown(keyCode, event)
         // One page per press; ignore held-key repeats.
         if (event.repeatCount == 0) turn(direction)
         return true
     }
 
     override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean =
-        if (sideButton(keyCode) != null) true else super.onKeyUp(keyCode, event)
+        if (settings.sideButton(keyCode) != null) true else super.onKeyUp(keyCode, event)
 
     companion object {
         private const val DICTIONARY_KEY = "dictionary"

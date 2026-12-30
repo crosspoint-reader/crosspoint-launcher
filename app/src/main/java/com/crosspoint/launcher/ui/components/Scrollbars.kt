@@ -10,6 +10,9 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.platform.LocalContext
+import com.crosspoint.launcher.MainActivity
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
@@ -42,6 +45,11 @@ fun ScrollList(
     content: LazyListScope.() -> Unit
 ) {
     val color = CrossPointTheme.colors.onBackground
+    val launcher = LocalContext.current as? MainActivity
+    if (launcher != null) DisposableEffect(launcher, state) {
+        launcher.activeList = state
+        onDispose { if (launcher.activeList === state) launcher.activeList = null }
+    }
     LazyColumn(modifier.drawWithContent {
         drawContent()
         val layout = state.layoutInfo
