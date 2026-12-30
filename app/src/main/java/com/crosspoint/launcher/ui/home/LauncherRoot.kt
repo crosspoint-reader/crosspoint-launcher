@@ -51,7 +51,7 @@ fun LauncherRoot(
 ) {
     val context = LocalContext.current
     val colors = CrossPointTheme.colors
-    var booksTitle by rememberSaveable { mutableStateOf("Library") }
+    var recentOnly by rememberSaveable { mutableStateOf(false) }
     var screen by rememberSaveable { mutableStateOf(Screen.HOME) }
     var bannerDismissed by rememberSaveable { mutableStateOf(false) }
     var bookMenu by remember { mutableStateOf<com.crosspoint.launcher.model.Book?>(null) }
@@ -94,7 +94,7 @@ fun LauncherRoot(
             HomeMenuItem.APPS -> screen = Screen.DRAWER
             HomeMenuItem.SETTINGS -> screen = Screen.SETTINGS
             HomeMenuItem.BROWSE_BOOKS, HomeMenuItem.RECENT_BOOKS -> {
-                booksTitle = if (item == HomeMenuItem.RECENT_BOOKS) "Recent Books" else "Library"
+                recentOnly = item == HomeMenuItem.RECENT_BOOKS
                 screen = Screen.BOOKS
             }
             HomeMenuItem.OPDS_BROWSER -> screen = Screen.OPDS
@@ -276,7 +276,7 @@ fun LauncherRoot(
                 onBack = { screen = Screen.HOME }
             )
             Screen.BOOKS -> BooksScreen(
-                title = booksTitle,
+                recentOnly = recentOnly,
                 books = books,
                 loading = booksLoading,
                 hasStorage = hasStorage,

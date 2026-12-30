@@ -2,7 +2,6 @@ package com.crosspoint.launcher.ui.books
 
 import com.crosspoint.launcher.ui.components.ScrollList
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,6 +17,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import com.crosspoint.launcher.data.recentlyRead
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -43,26 +50,31 @@ fun BooksScreen(
     onGrantStorage: () -> Unit,
     onRefresh: () -> Unit,
     onBack: () -> Unit,
-    title: String = "Library"
+    recentOnly: Boolean = false
 ) {
+    val shown = if (recentOnly) {
+        val prefs = LocalContext.current.getSharedPreferences("reader", android.content.Context.MODE_PRIVATE)
+        var history by remember { mutableStateOf(prefs.all) }
+        LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { history = prefs.all }
+        remember(books, history) { recentlyRead(books, history) }
+    } else books
     val m = CrossPointTheme.metrics
     val topPad = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     Column(Modifier.fillMaxSize().padding(top = topPad)) {
-        ScreenHeader(title, onBack) {
-            BodyText("${books.size}", muted = true, size = 14)
+        ScreenHeader(if (recentOnly) "Recent Books" else "Library", onBack) {
+            BodyText("${shown.size}", muted = true, size = 14)
             HeaderIconButton("rotate_cw", onClick = onRefresh, iconSize = 20.dp)
         }
 
         when {
             !hasStorage -> Box(Modifier.padding(m.contentSidePadding)) { StorageHint(onGrantStorage) }
-            books.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                BodyText(if (loading) "Scanning…" else "No EPUB books found", muted = true, size = 15)
+            shown.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                BodyText(if (loading) "Scanning…" else if (recentOnly) "No recent books" else "No EPUB books found", muted = true, size = 15)
             }
-            else -> ScrollList(
-                Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = m.contentSidePadding, vertical = 8.dp)
-            ) {
-                items(books, key = { it.filePath }) { book ->
-                    BookRow(book, onOpen, onBookLongPress)
+            // A keyed list would otherwise keep the previous first row anchored after a reread.
+            else -> androidx.compose.runtime.key(if (recentOnly) shown.first().filePath else null) {
+                ScrollList(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = m.contentSidePadding, vertical = 8.dp)) {
+                    items(shown, key = { it.filePath }) { book -> BookRow(book, onOpen, onBookLongPress) }
                 }
             }
         }
