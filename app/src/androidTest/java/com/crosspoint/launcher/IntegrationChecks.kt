@@ -8,6 +8,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.Bundle
 import com.crosspoint.launcher.data.SyncRepository
+import com.crosspoint.launcher.data.recentlyRead
 import com.crosspoint.launcher.model.Book
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
@@ -53,7 +54,20 @@ class IntegrationChecks : Instrumentation() {
         }
     }
 
+    private fun checkRecentBooks() {
+        val a = Book("a", "First", "", null, 100)
+        val b = Book("b", "Second", "", null, 50)
+        val library = listOf(a.copy(filePath = "unread"), a, b, a.copy(filePath = "cover"))
+        val history = mutableMapOf<String, Any>("a.at" to 1L, "a.offset" to 5,
+            "b.at" to 2L, "b.chapter" to 1, "cover.at" to 3L, "missing.readAt" to 4L)
+        check(recentlyRead(library, emptyMap<String, Any>()).isEmpty())
+        check(recentlyRead(library, history) == listOf(b, a))
+        history["a.readAt"] = 5L
+        check(recentlyRead(library, history) == listOf(a, b))
+    }
+
     private fun checkReader() {
+        checkRecentBooks()
         val controlPrefs = targetContext.getSharedPreferences("reader-controls-check", Context.MODE_PRIVATE)
         val controls = com.crosspoint.launcher.reader.ReaderSettings(controlPrefs)
         val menu = com.crosspoint.launcher.reader.ReaderSettings.MENU_GESTURE

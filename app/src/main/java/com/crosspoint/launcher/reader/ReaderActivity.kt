@@ -145,8 +145,12 @@ class ReaderActivity : ComponentActivity(), ReaderPanelHost {
     private fun finishReadingSession() {
         pauseReadingTime()
         book?.let { current ->
-            if (activeMillis >= 10_000) sync.recordSession(current, readingStartedAt, activeMillis / 1000,
-                document.takeIf { accountScope == sync.accountScope })
+            if (activeMillis >= 10_000) {
+                // Rereading a page counts even when the synced position has not changed.
+                prefs.edit().putLong("$key.readAt", System.currentTimeMillis()).apply()
+                sync.recordSession(current, readingStartedAt, activeMillis / 1000,
+                    document.takeIf { accountScope == sync.accountScope })
+            }
         }
         activeMillis = 0
         readingStartedAt = 0
