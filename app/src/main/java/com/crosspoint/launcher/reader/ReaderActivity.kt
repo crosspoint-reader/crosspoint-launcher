@@ -82,6 +82,7 @@ class ReaderActivity : ComponentActivity(), ReaderPanelHost {
     private var book: EpubBook? = null
     private var chapter = 0
     private var ready = false
+    private var pendingBooxOrientation = false
     private var loadJob: Job? = null
     private var key = ""
     private val settings by lazy { ReaderSettings(prefs) }
@@ -163,6 +164,7 @@ class ReaderActivity : ComponentActivity(), ReaderPanelHost {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        pendingBooxOrientation = savedInstanceState?.getBoolean("pendingBooxOrientation") == true
         savedInstanceState?.getIntArray("link_history")?.toList()?.chunked(2)?.forEach { (index, offset) ->
             linkHistory.addLast(index to offset)
         }
@@ -391,6 +393,8 @@ class ReaderActivity : ComponentActivity(), ReaderPanelHost {
                     updateFooter()
                     then?.invoke()
                     if (remote != null) saveRestored(remote)
+                    // A bookmark or link can queue a second restoreOffset in then. Save after that scroll.
+                    if (pendingBooxOrientation) afterLayout { applyOrientation() }
                 }
             } catch (e: CancellationException) { throw e
             } catch (e: Exception) { showError(e) }
@@ -846,13 +850,30 @@ class ReaderActivity : ComponentActivity(), ReaderPanelHost {
         text.invalidate()
     }
 
+    private fun applyOrientation() {
+        if (pendingBooxOrientation) {
+            // Rotating Android before the chapter is laid out can recreate the reader and lose its place.
+            if (!ready || !foreground) return
+            pendingBooxOrientation = false
+            if (settings.on(S.ORIENTATION)) {
+                BooxOrientation.releaseOverride(this, key) {
+                    savePosition()
+                    finishReadingSession()
+                    sync.commitBeforeRestart()
+                }
+                resumeReadingTime()
+            }
+        }
+        val orientation = ORIENTATIONS[settings.index(S.ORIENTATION)]
+        if (requestedOrientation != orientation) requestedOrientation = orientation
+    }
+
     private fun applyDisplaySettings() {
         continuous = settings.on(S.CONTINUOUS_SCROLL)
         scroll.isVerticalScrollBarEnabled = false
         sizeSpacer()
         scroll.keepScreenOn = settings.on(S.KEEP_AWAKE)
-        val orientation = ORIENTATIONS[settings.index(S.ORIENTATION)]
-        if (requestedOrientation != orientation) requestedOrientation = orientation
+        applyOrientation()
         val night = settings.on(S.NIGHT_MODE)
         val foreground = if (night) Color.WHITE else Color.BLACK
         page.setBackgroundColor(if (night) Color.BLACK else Color.WHITE)
@@ -933,6 +954,9 @@ class ReaderActivity : ComponentActivity(), ReaderPanelHost {
         get() = autoTurn
         set(value) { autoTurn = value; startAutoTurn() }
     override fun settingChanged(setting: ReaderSettings.Setting?) {
+        if (setting == S.ORIENTATION) {
+            pendingBooxOrientation = BooxOrientation.isBoox && settings.on(S.ORIENTATION)
+        }
         val offset = if (ready) currentOffset() else 0
         applyDisplaySettings()
         if (ready && setting == S.CONTINUOUS_SCROLL) restoreOffset(offset)
@@ -1235,6 +1259,7 @@ class ReaderActivity : ComponentActivity(), ReaderPanelHost {
     override fun onResume() {
         super.onResume()
         foreground = true
+        if (pendingBooxOrientation) applyOrientation()
         resumeReadingTime()
         synchronizePosition()
         checkpointJob?.cancel()
@@ -1270,6 +1295,7 @@ class ReaderActivity : ComponentActivity(), ReaderPanelHost {
         super.onPause()
     }
     override fun onSaveInstanceState(outState: Bundle) {
+        outState.putBoolean("pendingBooxOrientation", pendingBooxOrientation)
         outState.putIntArray("link_history", linkHistory.flatMap { listOf(it.first, it.second) }.toIntArray())
         if (ready) {
             outState.putInt("chapter", chapter); outState.putInt("offset", currentOffset()); outState.putBoolean("finished", finished)

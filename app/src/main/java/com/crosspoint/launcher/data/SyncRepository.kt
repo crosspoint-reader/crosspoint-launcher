@@ -230,6 +230,9 @@ class SyncRepository(private val context: Context) {
     private val pending = context.getSharedPreferences("sync_pending", Context.MODE_PRIVATE)
     private val sessions = context.getSharedPreferences("reading_sessions", Context.MODE_PRIVATE)
 
+    /** Wait for outstanding apply() writes in both journals before a forced process restart. */
+    internal fun commitBeforeRestart(): Boolean = sessions.edit().commit() && pending.edit().commit()
+
     fun recordSession(book: EpubBook, start: Long, seconds: Long, document: String? = null) {
         if (seconds !in 10..604800) return
         val sessionId = "$start-" + deviceId.replace("-", "").take(12)
