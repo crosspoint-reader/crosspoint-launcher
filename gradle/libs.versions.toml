@@ -10,6 +10,7 @@ jmdns = "3.6.5"
 zxing = "3.5.3"
 
 [libraries]
+onyx-device = { module = "com.onyx.android.sdk:onyxsdk-device", version = "1.3.9" }
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
 androidx-lifecycle-runtime-ktx = { group = "androidx.lifecycle", name = "lifecycle-runtime-ktx", version.ref = "lifecycle" }
 androidx-lifecycle-viewmodel-compose = { group = "androidx.lifecycle", name = "lifecycle-viewmodel-compose", version.ref = "lifecycle" }

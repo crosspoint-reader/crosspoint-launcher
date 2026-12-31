@@ -11,6 +11,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
+import com.crosspoint.launcher.reader.BooxOrientation
 import com.crosspoint.launcher.util.Launching
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -127,6 +128,7 @@ class MainActivity : ComponentActivity() {
             return
         }
         showingOnboarding = false
+        BooxOrientation.takeRestartBook(this)?.let { Launching.openBook(this, it, null) }
         // Storage permission may have been granted in system settings while we were away.
         (viewModelOrNull())?.let {
             it.onStoragePermissionMaybeChanged()

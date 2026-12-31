@@ -65,6 +65,7 @@ dependencies {
     implementation(libs.androidx.foundation)
     implementation(libs.androidx.material3)
     implementation(libs.androidx.datastore.preferences)
+    implementation(libs.onyx.device)
     implementation(libs.jmdns)
     implementation(libs.zxing.core)
     debugImplementation(libs.androidx.ui.tooling)

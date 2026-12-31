@@ -933,6 +933,12 @@ class ReaderActivity : ComponentActivity(), ReaderPanelHost {
         get() = autoTurn
         set(value) { autoTurn = value; startAutoTurn() }
     override fun settingChanged(setting: ReaderSettings.Setting?) {
+        if (ready && setting == S.ORIENTATION && settings.on(S.ORIENTATION)) {
+            BooxOrientation.releaseOverride(this, key) {
+                savePosition()
+                finishReadingSession()
+            }
+        }
         val offset = if (ready) currentOffset() else 0
         applyDisplaySettings()
         if (ready && setting == S.CONTINUOUS_SCROLL) restoreOffset(offset)
