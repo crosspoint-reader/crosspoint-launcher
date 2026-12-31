@@ -74,7 +74,7 @@ import kotlin.math.abs
 /** Text-first reader: no browser process, scripts, network resources, or whole-book layout. */
 class ReaderActivity : ComponentActivity(), ReaderPanelHost {
     private val prefs by lazy { getSharedPreferences("reader", MODE_PRIVATE) }
-    private lateinit var text: TextView
+    private lateinit var text: ReaderTextView
     private lateinit var scroll: ScrollView
     private lateinit var status: TextView
     private lateinit var controls: LinearLayout
@@ -250,7 +250,7 @@ class ReaderActivity : ComponentActivity(), ReaderPanelHost {
         }
         scroll.addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
             if (bottom - top != oldBottom - oldTop) sizeSpacer()
-            if (ready && bottom - top != oldBottom - oldTop) { val offset = anchor ?: currentOffset(); anchor = offset; restoreOffset(offset) }
+            if (ready && bottom - top != oldBottom - oldTop) { val offset = anchor ?: currentOffset(); anchor = offset; restoreOffset(offset, repaginate = true) }
         }
         page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -618,6 +618,7 @@ class ReaderActivity : ComponentActivity(), ReaderPanelHost {
 
     /** Slices the laid-out chapter into pages of whole lines, filled like the firmware; CSS page breaks start a new page. */
     private fun paginate() {
+        text.setPageGaps(null)
         val layout = text.layout
         val height = scroll.height - text.paddingTop - text.paddingBottom
         if (layout == null || height <= 0 || layout.lineCount == 0) { pages = IntArray(0); return }
@@ -640,17 +641,24 @@ class ReaderActivity : ComponentActivity(), ReaderPanelHost {
                 for (line in firstLine + 1..minOf(lastLine + 1, avoidBreak.lastIndex)) avoidBreak[line] = true
             }
         }
+        // Negative line spacing borrows room from the descent. Give it back at page
+        // boundaries, where the following line is on a different screen.
+        val gap = if (continuous) 0 else text.pageGap
+        fun bottom(line: Int) = layout.getLineBottom(line) + if (line < layout.lineCount - 1) gap else 0
         val result = ArrayList<Int>()
         var first = 0
         while (first < layout.lineCount) {
             result += first
             var last = first
-            while (last + 1 < layout.lineCount && last + 1 !in breakLines && layout.getLineBottom(last + 1) - layout.getLineTop(first) <= height) last++
+            while (last + 1 < layout.lineCount && last + 1 !in breakLines && bottom(last + 1) - layout.getLineTop(first) <= height) last++
             val next = last + 1
             first = if (next >= layout.lineCount || next in breakLines) next else
                 (next downTo first + 1).firstOrNull { !avoidBreak[it] } ?: next
         }
         pages = result.toIntArray()
+        if (gap > 0 && pages.size > 1) {
+            text.setPageGaps(IntArray(pages.size - 1) { layout.getLineStart(pages[it + 1]) })
+        }
     }
 
     private fun pageIndex(): Int {
@@ -699,27 +707,34 @@ class ReaderActivity : ComponentActivity(), ReaderPanelHost {
         })
     }
 
-    private fun restoreOffset(offset: Int, done: () -> Unit = {}) {
+    private fun restoreOffset(offset: Int, repaginate: Boolean = false, done: () -> Unit = {}) {
         val content = text.text
         afterLayout {
             if (content !== text.text) return@afterLayout
-            paginate()
-            if (paged) {
-                val layout = text.layout!!
-                val line = if (offset == Int.MAX_VALUE) layout.lineCount - 1 else layout.getLineForOffset(offset.coerceIn(0, text.length()))
-                showPage(pages.indexOfLast { it <= line }.coerceAtLeast(0))
-                done()
-                return@afterLayout
-            }
-            mask.visibility = View.GONE
-            topMask.visibility = View.GONE
-            val layout = text.layout
-            val y = if (offset == Int.MAX_VALUE) text.height else layout?.let {
-                it.getLineTop(it.getLineForOffset(offset.coerceIn(0, text.length()))) + text.paddingTop
-            } ?: 0
-            scroll.scrollTo(0, y)
-            done()
+            if (pages.isEmpty() || repaginate) paginate()
+            // Changing page gaps can resize the chapter. Wait for the new scroll range.
+            if (text.isLayoutRequested || scroll.isLayoutRequested) {
+                afterLayout { if (content === text.text) scrollToOffset(offset, done) }
+            } else scrollToOffset(offset, done)
         }
+    }
+
+    private fun scrollToOffset(offset: Int, done: () -> Unit) {
+        if (paged) {
+            val layout = text.layout!!
+            val line = if (offset == Int.MAX_VALUE) layout.lineCount - 1 else layout.getLineForOffset(offset.coerceIn(0, text.length()))
+            showPage(pages.indexOfLast { it <= line }.coerceAtLeast(0))
+            done()
+            return
+        }
+        mask.visibility = View.GONE
+        topMask.visibility = View.GONE
+        val layout = text.layout
+        val y = if (offset == Int.MAX_VALUE) text.height else layout?.let {
+            it.getLineTop(it.getLineForOffset(offset.coerceIn(0, text.length()))) + text.paddingTop
+        } ?: 0
+        scroll.scrollTo(0, y)
+        done()
     }
 
     /** Paged mode swallows drags so only page turns move the text; continuous scroll keeps native scrolling. */
@@ -935,7 +950,7 @@ class ReaderActivity : ComponentActivity(), ReaderPanelHost {
     override fun settingChanged(setting: ReaderSettings.Setting?) {
         val offset = if (ready) currentOffset() else 0
         applyDisplaySettings()
-        if (ready && setting == S.CONTINUOUS_SCROLL) restoreOffset(offset)
+        if (ready && setting == S.CONTINUOUS_SCROLL) restoreOffset(offset, repaginate = true)
         if (setting == null || setting in S.TEXT || setting == S.NIGHT_MODE) restyle()
     }
     override val tableOfContents: List<EpubBook.TocEntry>

@@ -1,6 +1,7 @@
 package com.crosspoint.launcher.reader
 
 import android.content.Context
+import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.text.LineBreaker
 import android.os.Build
@@ -10,7 +11,9 @@ import android.text.Spanned
 import android.text.TextPaint
 import android.text.method.TransformationMethod
 import android.text.style.CharacterStyle
+import android.text.style.LineHeightSpan
 import android.text.style.MetricAffectingSpan
+import android.text.style.UpdateLayout
 import android.view.View
 import android.widget.TextView
 import kotlin.math.floor
@@ -37,6 +40,24 @@ internal class ReaderTextView(context: Context) : TextView(context) {
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         measuring = true
         try { super.onMeasure(widthMeasureSpec, heightMeasureSpec) } finally { measuring = false }
+    }
+
+    val pageGap get() = (-lineSpacingExtra.toInt()).coerceAtLeast(0)
+
+    private class PageGaps(val ends: IntArray, val gap: Int) : LineHeightSpan, UpdateLayout {
+        override fun chooseHeight(text: CharSequence, start: Int, end: Int, spanstartv: Int, lineHeight: Int, fm: Paint.FontMetricsInt) {
+            if (ends.binarySearch(end) >= 0) { fm.descent += gap; fm.bottom += gap }
+        }
+    }
+
+    /** DynamicLayout reflows immediately on span changes. Keep justification out of that measurement too. */
+    fun setPageGaps(ends: IntArray?) {
+        val content = text as? Spannable ?: return
+        measuring = true
+        try {
+            for (span in content.getSpans(0, content.length, PageGaps::class.java)) content.removeSpan(span)
+            if (ends != null) content.setSpan(PageGaps(ends, pageGap), 0, content.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        } finally { measuring = false }
     }
 
     // Selectable text scrolls itself to its cursor, which starts at offset 0. In a chapter opening with a centered

@@ -314,6 +314,19 @@ class IntegrationChecks : Instrumentation() {
             }
             waitForIdleSync()
         }
+        // At tight spacing the next line can start above the bottom of a descender (#4).
+        layoutWith("line_spacing_percent" to 0, "extra_paragraph_spacing" to 0) { view ->
+            val scroll = views(view.rootView).filterIsInstance<android.widget.ScrollView>().single()
+            val layout = view.layout
+            val ink = android.graphics.Rect()
+            view.paint.getTextBounds("gjpqy", 0, 5, ink)
+            for (action in listOf(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.ACTION_UP)) {
+                view.rootView.dispatchKeyEvent(android.view.KeyEvent(action, android.view.KeyEvent.KEYCODE_PAGE_DOWN))
+            }
+            val first = layout.getLineForVertical(scroll.scrollY)
+            check(first > 1 && layout.getLineBaseline(first - 1) + ink.bottom <= scroll.scrollY) { "Descenders spill onto the next page" }
+            check(layout.getLineBaseline(1) - layout.getLineBaseline(0) == Math.round(view.textSize)) { "Spacing changed inside the page" }
+        }
         layoutWith("font_hinting" to 1, "text_anti_aliasing" to 1) { view ->
             check(view.paint.hinting == android.graphics.Paint.HINTING_ON && view.paint.isAntiAlias)
         }
