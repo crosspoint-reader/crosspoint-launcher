@@ -657,7 +657,10 @@ class ReaderActivity : ComponentActivity(), ReaderPanelHost {
         }
         pages = result.toIntArray()
         if (gap > 0 && pages.size > 1) {
-            text.setPageGaps(IntArray(pages.size - 1) { layout.getLineStart(pages[it + 1]) })
+            // Layout includes line spacing in the descent except on the chapter's last line.
+            text.setPageGaps(pages.drop(1).associate { line ->
+                layout.getLineStart(line) to (bottom(line) - layout.getLineBaseline(line))
+            })
         }
     }
 

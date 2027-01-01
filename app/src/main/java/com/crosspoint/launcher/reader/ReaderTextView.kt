@@ -44,19 +44,22 @@ internal class ReaderTextView(context: Context) : TextView(context) {
 
     val pageGap get() = (-lineSpacingExtra.toInt()).coerceAtLeast(0)
 
-    private class PageGaps(val ends: IntArray, val gap: Int) : LineHeightSpan, UpdateLayout {
+    private class PageGaps(val firstDescents: Map<Int, Int>, val gap: Int) : LineHeightSpan, UpdateLayout {
         override fun chooseHeight(text: CharSequence, start: Int, end: Int, spanstartv: Int, lineHeight: Int, fm: Paint.FontMetricsInt) {
-            if (ends.binarySearch(end) >= 0) { fm.descent += gap; fm.bottom += gap }
+            // Android 11 can reuse the previous line's modified descent within a wrapped
+            // paragraph. Restore the measured value at the start of each new page.
+            firstDescents[start]?.let { fm.descent = it }
+            if (end in firstDescents) fm.descent += gap
         }
     }
 
     /** DynamicLayout reflows immediately on span changes. Keep justification out of that measurement too. */
-    fun setPageGaps(ends: IntArray?) {
+    fun setPageGaps(firstDescents: Map<Int, Int>?) {
         val content = text as? Spannable ?: return
         measuring = true
         try {
             for (span in content.getSpans(0, content.length, PageGaps::class.java)) content.removeSpan(span)
-            if (ends != null) content.setSpan(PageGaps(ends, pageGap), 0, content.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            if (firstDescents != null) content.setSpan(PageGaps(firstDescents, pageGap), 0, content.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         } finally { measuring = false }
     }
 
