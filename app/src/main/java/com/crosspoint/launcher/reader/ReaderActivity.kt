@@ -170,8 +170,8 @@ class ReaderActivity : ComponentActivity(), ReaderPanelHost {
         onBackPressedDispatcher.addCallback(this, returnFromLink)
         val root = FrameLayout(this)
         ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
-            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
-            view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            val safe = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            view.setPadding(safe.left, safe.top, safe.right, safe.bottom)
             insets
         }
         controls = LinearLayout(this).apply {
