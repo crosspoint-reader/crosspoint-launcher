@@ -280,11 +280,7 @@ class ReaderActivity : ComponentActivity(), ReaderPanelHost {
         applyTextSettings()
         applyDisplaySettings()
         setContentView(root)
-        // Full-screen reading: the system status bar stays hidden; a swipe from the top edge shows it briefly.
-        WindowCompat.getInsetsController(window, root).apply {
-            hide(WindowInsetsCompat.Type.statusBars())
-            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        }
+        hideSystemBars()
         lifecycleScope.launch {
             try {
                 val (opened, ids) = withContext(Dispatchers.IO) {
@@ -844,6 +840,18 @@ class ReaderActivity : ComponentActivity(), ReaderPanelHost {
         // Fractional glyph positions, as Chromium draws them; without this every glyph snaps to a whole pixel and spacing goes uneven.
         text.paint.isSubpixelText = true
         text.invalidate()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) hideSystemBars()
+    }
+
+    private fun hideSystemBars() {
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            hide(WindowInsetsCompat.Type.systemBars())
+        }
     }
 
     private fun applyDisplaySettings() {
