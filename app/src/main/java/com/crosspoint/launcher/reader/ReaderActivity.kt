@@ -170,8 +170,8 @@ class ReaderActivity : ComponentActivity(), ReaderPanelHost {
         onBackPressedDispatcher.addCallback(this, returnFromLink)
         val root = FrameLayout(this)
         ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
-            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
-            view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            val safe = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            view.setPadding(safe.left, safe.top, safe.right, safe.bottom)
             insets
         }
         controls = LinearLayout(this).apply {
@@ -280,11 +280,7 @@ class ReaderActivity : ComponentActivity(), ReaderPanelHost {
         applyTextSettings()
         applyDisplaySettings()
         setContentView(root)
-        // Full-screen reading: the system status bar stays hidden; a swipe from the top edge shows it briefly.
-        WindowCompat.getInsetsController(window, root).apply {
-            hide(WindowInsetsCompat.Type.statusBars())
-            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        }
+        hideSystemBars()
         lifecycleScope.launch {
             try {
                 val (opened, ids) = withContext(Dispatchers.IO) {
@@ -844,6 +840,18 @@ class ReaderActivity : ComponentActivity(), ReaderPanelHost {
         // Fractional glyph positions, as Chromium draws them; without this every glyph snaps to a whole pixel and spacing goes uneven.
         text.paint.isSubpixelText = true
         text.invalidate()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) hideSystemBars()
+    }
+
+    private fun hideSystemBars() {
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            hide(WindowInsetsCompat.Type.systemBars())
+        }
     }
 
     private fun applyDisplaySettings() {
