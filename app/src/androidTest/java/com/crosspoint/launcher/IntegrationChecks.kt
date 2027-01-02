@@ -99,9 +99,10 @@ class IntegrationChecks : Instrumentation() {
             // Varied words wrap every paragraph differently, so at any screen width some long word meets a line end.
             val words = "the reader of a book keeps this chapter while other people walked slowly through extraordinary requirements and considered several possibilities about understanding language before returning home".split(" ")
             val random = java.util.Random(7)
-            entry("a.xhtml", "<html><body>" + (1..80).joinToString("") {
-                val label = if (it == 1) "<a href='b.xhtml#note'>Paragraph 1</a>" else "Paragraph $it"
-                "<p>$label. ${List(30) { words[random.nextInt(words.size)] }.joinToString(" ")}. The native reader keeps just this chapter in memory, notwithstanding extraordinarily incomprehensible internationalization requirements.</p>"
+            entry("a.xhtml", "<html><body>" + (1..60).joinToString("") {
+                val label = if (it == 1) "<a href='b.xhtml#note'>Paragraph 1</a> with a footnote<a href='b.xhtml#note'><sup>12</sup></a>" else "Paragraph $it"
+                // The opening paragraph spans several pages so a break can affect the following lines.
+                "<p>$label. ${List(if (it == 1) 480 else 30) { words[random.nextInt(words.size)] }.joinToString(" ")}. The native reader keeps just this chapter in memory, notwithstanding extraordinarily incomprehensible internationalization requirements.</p>"
             } + "</body></html>")
             entry("b.xhtml", "<html><body><h1 style='text-align: center; margin-left: 20%'>Last chapter</h1><p id='note'>The end.</p>" +
                 (1..20).joinToString("") { "<h2>Heading $it</h2><p>${"Paragraph text for layout. ".repeat(12)}</p>" } +
@@ -313,6 +314,35 @@ class IntegrationChecks : Instrumentation() {
                 reader.finish()
             }
             waitForIdleSync()
+        }
+        // At tight spacing the next line can start above the bottom of a descender (#4).
+        layoutWith("line_spacing_percent" to 0, "extra_paragraph_spacing" to 0) { view ->
+            val scroll = views(view.rootView).filterIsInstance<android.widget.ScrollView>().single()
+            val layout = view.layout
+            val ink = android.graphics.Rect()
+            view.paint.getTextBounds("gjpqy", 0, 5, ink)
+            // A raised footnote may need more room on its own line, never on the lines that follow.
+            val spans = view.text as android.text.Spanned
+            val note = spans.getSpans(0, spans.length, android.text.style.SuperscriptSpan::class.java).single()
+            val noteLine = layout.getLineForOffset(spans.getSpanStart(note))
+            val height = scroll.height - view.paddingTop - view.paddingBottom
+            repeat(3) {
+                val top = scroll.scrollY
+                val first = layout.getLineForVertical(top)
+                for (action in listOf(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.ACTION_UP)) {
+                    view.rootView.dispatchKeyEvent(android.view.KeyEvent(action, android.view.KeyEvent.KEYCODE_PAGE_DOWN))
+                }
+                val next = layout.getLineForVertical(scroll.scrollY)
+                check(next > first + 1 && layout.getLineTop(next) == scroll.scrollY) { "Expected a full page turn" }
+                val bottom = layout.getLineBaseline(next - 1) + ink.bottom
+                check(bottom <= top + height && bottom <= scroll.scrollY) { "Last line clipped or split across pages" }
+                for (line in first + 1 until next) {
+                    if (line == noteLine) continue
+                    check(layout.getLineBaseline(line) - layout.getLineBaseline(line - 1) == Math.round(view.textSize)) {
+                        "Spacing changed on line $line"
+                    }
+                }
+            }
         }
         layoutWith("font_hinting" to 1, "text_anti_aliasing" to 1) { view ->
             check(view.paint.hinting == android.graphics.Paint.HINTING_ON && view.paint.isAntiAlias)

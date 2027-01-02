@@ -1,6 +1,7 @@
 package com.crosspoint.launcher.reader
 
 import android.content.Context
+import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.text.LineBreaker
 import android.os.Build
@@ -10,7 +11,9 @@ import android.text.Spanned
 import android.text.TextPaint
 import android.text.method.TransformationMethod
 import android.text.style.CharacterStyle
+import android.text.style.LineHeightSpan
 import android.text.style.MetricAffectingSpan
+import android.text.style.UpdateLayout
 import android.view.View
 import android.widget.TextView
 import kotlin.math.floor
@@ -37,6 +40,38 @@ internal class ReaderTextView(context: Context) : TextView(context) {
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         measuring = true
         try { super.onMeasure(widthMeasureSpec, heightMeasureSpec) } finally { measuring = false }
+    }
+
+    val pageGap get() = (-lineSpacingExtra.toInt()).coerceAtLeast(0)
+
+    // Android 11 can carry a superscript's ascent or a page break's descent through
+    // the rest of a paragraph. Keep the line metrics used to fit the pages.
+    private class PageGaps(layout: Layout, pages: IntArray, gap: Int) : LineHeightSpan, UpdateLayout {
+        private val starts = IntArray(layout.lineCount) { layout.getLineStart(it) }
+        private val ascents = IntArray(layout.lineCount) { layout.getLineAscent(it) }
+        // Android already subtracted the negative spacing on all but the last line.
+        private val descents = IntArray(layout.lineCount) { layout.getLineDescent(it) + gap }
+
+        init {
+            for (i in 1 until pages.size) descents[pages[i] - 1] += gap
+        }
+
+        override fun chooseHeight(text: CharSequence, start: Int, end: Int, spanstartv: Int, lineHeight: Int, fm: Paint.FontMetricsInt) {
+            val line = starts.binarySearch(start)
+            if (line < 0) return
+            if (line > 0) fm.ascent = ascents[line]
+            if (line < starts.lastIndex) fm.descent = descents[line]
+        }
+    }
+
+    /** DynamicLayout reflows immediately on span changes. Keep justification out of that measurement too. */
+    fun setPageGaps(pages: IntArray?) {
+        val content = text as? Spannable ?: return
+        measuring = true
+        try {
+            for (span in content.getSpans(0, content.length, PageGaps::class.java)) content.removeSpan(span)
+            if (pages != null) content.setSpan(PageGaps(layout, pages, pageGap), 0, content.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        } finally { measuring = false }
     }
 
     // Selectable text scrolls itself to its cursor, which starts at offset 0. In a chapter opening with a centered
