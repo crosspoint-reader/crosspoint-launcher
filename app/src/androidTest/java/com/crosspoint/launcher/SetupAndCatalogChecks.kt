@@ -73,7 +73,7 @@ object SetupAndCatalogChecks {
                     activity.setContent {
                         key(iteration) {
                             CrossPointTheme(com.crosspoint.launcher.model.AppearanceMode.LIGHT) {
-                                OpdsBrowserScreen(listOf(OpdsServer("ui", "Test Catalog", "https://opds.test/ui")), OpdsRepository(context), {}, {})
+                                OpdsBrowserScreen(listOf(OpdsServer("ui", "Test Catalog", "https://opds.test/ui")), OpdsRepository(context), {}, {}, {})
                             }
                         }
                     }

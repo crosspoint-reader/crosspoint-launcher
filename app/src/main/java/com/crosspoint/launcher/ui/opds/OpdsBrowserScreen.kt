@@ -42,7 +42,7 @@ import kotlinx.coroutines.*
 private data class Page(val path: String, val search: String?)
 
 @Composable
-fun OpdsBrowserScreen(servers: List<OpdsServer>, repo: OpdsRepository, onBooksChanged: () -> Unit, onBack: () -> Unit) {
+fun OpdsBrowserScreen(servers: List<OpdsServer>, repo: OpdsRepository, onBooksChanged: () -> Unit, onOpenBook: (String) -> Unit, onBack: () -> Unit) {
     val context = LocalContext.current
     val colors = CrossPointTheme.colors
     val metrics = CrossPointTheme.metrics
@@ -193,7 +193,16 @@ fun OpdsBrowserScreen(servers: List<OpdsServer>, repo: OpdsRepository, onBooksCh
                     Column {
                         val details = acquisitionDetails(link)
                         if (details.isNotBlank()) BodyText(details, muted = true, size = 13)
-                        Action(acquisitionLabel(link)) { acquire(entry, link) }
+                        val saved by produceState<String?>(null, selectedServer, entry, link) {
+                            value = repo.downloadedEpub(selectedServer, entry, link)?.path
+                        }
+                        if (saved == null) Action(acquisitionLabel(link)) { acquire(entry, link) }
+                        else Action("Read EPUB") {
+                            work("Opening book...") {
+                                val file = repo.downloadedEpub(selectedServer, entry, link)
+                                if (file != null) onOpenBook(file.path)
+                            }
+                        }
                     }
                 }
                 itemsIndexed(entry.links.filter { it.acquisition == null && !it.hasRel("self") && !it.hasRel("http://opds-spec.org/image") && !it.hasRel("http://opds-spec.org/image/thumbnail") }) { _, link ->

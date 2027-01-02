@@ -163,7 +163,15 @@ object OpdsChecks {
         val first = repo.acquire(server, testBook, download) { _, _ -> }.file!!
         try {
             val second = repo.acquire(server, testBook, download) { _, _ -> }.file!!
-            try { check(first != second && first.readBytes().contentEquals(epub)) } finally { second.delete() }
+            try {
+                check(first != second && first.readBytes().contentEquals(epub))
+                check(OpdsRepository(context).downloadedEpub(server, testBook, download) == second)
+                check(repo.downloadedEpub(server, testBook, download.copy(href = "https://opds.test/other.epub")) == null)
+                check(repo.downloadedEpub(server.copy(id = "other"), testBook, download) == null)
+                second.appendText("changed")
+                check(repo.downloadedEpub(server, testBook, download) == null)
+            } finally { second.delete() }
+            check(repo.downloadedEpub(server, testBook, download) == null)
             val before = first.parentFile!!.list()!!.toSet()
             route = { _, _ -> Response(body = "Not a ZIP".toByteArray(), type = EPUB_MIME) }
             check(runCatching { repo.acquire(server, testBook, download) { _, _ -> } }.isFailure)

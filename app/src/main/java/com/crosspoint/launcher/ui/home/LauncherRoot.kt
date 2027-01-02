@@ -268,6 +268,7 @@ fun LauncherRoot(
             Screen.OPDS -> OpdsBrowserScreen(
                 servers = opdsServers,
                 repo = vm.opdsRepo,
+                onOpenBook = openBook,
                 onBooksChanged = { vm.refreshBooks() },
                 onBack = { screen = Screen.HOME }
             )
