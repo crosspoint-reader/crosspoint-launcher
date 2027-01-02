@@ -299,7 +299,7 @@ object OpdsXml {
                         val t = readText(parser)
                         if (inEntry) title = t else if (!sawFeedTitle) { feedTitle = t; sawFeedTitle = true }
                     }
-                    "summary", "content" -> if (inEntry) description = readText(parser).take(16384)
+                    "summary", "content" -> if (inEntry) description = readText(parser, description = true).take(16384)
                     "name" -> if (inAuthor && inEntry) author = readText(parser)
                     "link" -> {
                         val rel = parser.getAttributeValue(null, "rel") ?: ""
@@ -362,12 +362,19 @@ object OpdsXml {
         return OpdsFeed(feedTitle, entries, nextUrl, prevUrl, searchTemplate, firstUrl, lastUrl, url = feedUrl)
     }
 
-    private fun readText(parser: XmlPullParser): String {
+    private fun readText(parser: XmlPullParser, description: Boolean = false): String {
         val depth = parser.depth
         val text = StringBuilder()
         while (parser.next() != XmlPullParser.END_DOCUMENT) {
             if (parser.eventType == XmlPullParser.END_TAG && parser.depth == depth) break
             if (parser.eventType == XmlPullParser.TEXT) text.append(parser.text)
+            // Atom XHTML embeds real elements. Preserve their breaks for the HTML renderer.
+            if (description && parser.eventType == XmlPullParser.START_TAG && text.isNotEmpty()) {
+                when (parser.name) {
+                    "br" -> text.append("<br>")
+                    "p", "li" -> text.append("<br><br>")
+                }
+            }
         }
         return text.toString()
     }

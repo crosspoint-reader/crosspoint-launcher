@@ -68,6 +68,9 @@ object OpdsChecks {
         val old = OpdsXml.parse(atom.byteInputStream(), server.url)
         check(old.entries.single().href == "https://opds.test/catalog/old.epub" && old.entries.single().description == "Description")
         check(old.entries.single().links.single().acquisition == "acquisition")
+        val paragraphs = atom.replace("<p>Description</p>", "<p>First</p><p>Next<br/>line</p>")
+        val html = OpdsXml.parse(paragraphs.byteInputStream(), server.url).entries.single().description
+        check(android.text.Html.fromHtml(html, 0).toString().trim() == "First\n\nNext\nline")
         route = { _, _ -> Response(body = """<OpenSearchDescription><Url type="application/atom+xml" template="find?q={searchTerms}&amp;n={count?}"/></OpenSearchDescription>""".toByteArray(), type = "application/xml") }
         check(repo.resolveSearchPath(server, old.url, old.searchTemplate!!, "word") == "https://opds.test/catalog/find?q=word&n=50")
 

@@ -2,6 +2,7 @@ package com.crosspoint.launcher.ui.opds
 
 import com.crosspoint.launcher.ui.components.ScrollList
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import android.app.Activity
 import android.content.Intent
@@ -46,7 +47,12 @@ private fun searchFields(template: String): List<String> =
     }.map { it.removeSuffix("?").removeSuffix("*").substringBefore(':') }
         .filter { it !in listOf("count", "startIndex", "startPage", "language", "inputEncoding", "outputEncoding") }.toList().distinct().ifEmpty { listOf("searchTerms") }
 
-private data class Page(val path: String, val search: String?)
+private class Page(val path: String, val search: String?, val label: String? = null) {
+    // Publication details can omit the feed heading and use a different download link.
+    var selectedRow: OpdsEntry? = null
+    var sourceBook: OpdsEntry? = null
+    val scroll = LazyListState()
+}
 
 @Composable
 fun OpdsBrowserScreen(servers: List<OpdsServer>, repo: OpdsRepository, onBooksChanged: () -> Unit, onBack: () -> Unit) {
@@ -85,14 +91,21 @@ fun OpdsBrowserScreen(servers: List<OpdsServer>, repo: OpdsRepository, onBooksCh
         require(Uri.parse(href).scheme in listOf("https", "http")) { "Unsupported catalog link" }
         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(href)))
     }
-    fun load(path: String, push: Boolean) {
+    fun load(path: String, push: Boolean, label: String? = null) {
         val selected = server ?: return
         searching = false
         work("Loading…") {
             val result = repo.fetchFeed(selected, path)
-            val page = Page(result.url.ifBlank { path }, result.searchTemplate ?: history.lastOrNull()?.search)
-            if (push || history.isEmpty()) history.add(page) else history[history.lastIndex] = page
-            feed = result; book = null
+            val previous = history.lastOrNull()
+            val page = Page(result.url.ifBlank { path }, result.searchTemplate ?: previous?.search,
+                if (push) label else previous?.label)
+            if (push || previous == null) {
+                previous?.sourceBook = book
+                history.add(page)
+            } else if (page.path != previous.path) history[history.lastIndex] = page
+            feed = result
+            book = history.last().sourceBook
+            history.last().sourceBook = null
         }
     }
     fun back() {
@@ -108,7 +121,16 @@ fun OpdsBrowserScreen(servers: List<OpdsServer>, repo: OpdsRepository, onBooksCh
     fun follow(link: OpdsLink) {
         if (link.mediaType.contains("html")) {
             try { external(link.href) } catch (e: Exception) { error = e.message }
-        } else load(link.href, true)
+        } else {
+            val section = feed?.entries?.find { it.type == OpdsEntry.Type.NAVIGATION && it.href == link.href }
+            load(link.href, true, section?.title ?: link.title.takeIf { it.isNotBlank() })
+        }
+    }
+    fun showBook(entry: OpdsEntry) {
+        val selected = server ?: return
+        history.lastOrNull()?.selectedRow = entry
+        book = entry
+        if (entry.selfHref != null) work("Loading details...") { book = repo.publication(selected, entry) }
     }
     fun acquire(entry: OpdsEntry, link: OpdsLink) {
         val selected = server ?: return
@@ -132,6 +154,7 @@ fun OpdsBrowserScreen(servers: List<OpdsServer>, repo: OpdsRepository, onBooksCh
     }
     val selectedServer = server
     val selectedBook = book
+    val list = if (book == null && !searching && error == null) history.lastOrNull()?.scroll else null
     // Paged rows can recompose after these states change; capture the values for this frame.
     val busyMessage = busy
     val failureMessage = error
@@ -140,7 +163,10 @@ fun OpdsBrowserScreen(servers: List<OpdsServer>, repo: OpdsRepository, onBooksCh
     BackHandler { back() }
 
     Column(Modifier.fillMaxSize().imePadding().padding(top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding())) {
-        ScreenHeader(if (searching) "Search catalog" else book?.title ?: feed?.title ?: server?.name ?: "OPDS Browser", { back() }) {
+        val currentPage = history.lastOrNull()
+        val group = if (selectedBook != null) currentPage?.selectedRow?.heading?.takeIf { it.isNotBlank() } else null
+        val shelf = group ?: currentPage?.label ?: feed?.title ?: server?.name ?: "OPDS Browser"
+        ScreenHeader(if (searching) "Search catalog" else shelf, { back() }) {
             if (history.lastOrNull()?.search != null && book == null && !searching && busyMessage == null && failureMessage == null) {
                 Pressable(onClick = { searching = true }) {
                     Row(Modifier.height(48.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -160,7 +186,7 @@ fun OpdsBrowserScreen(servers: List<OpdsServer>, repo: OpdsRepository, onBooksCh
                     }
                 }
             }
-        } else ScrollList(Modifier.fillMaxSize(), contentPadding = PaddingValues(metrics.contentSidePadding), verticalArrangement = Arrangement.spacedBy(6.dp), state = remember(feed?.url, book?.href, searching) { androidx.compose.foundation.lazy.LazyListState() }) {
+        } else ScrollList(Modifier.fillMaxSize(), contentPadding = PaddingValues(metrics.contentSidePadding), verticalArrangement = Arrangement.spacedBy(6.dp), state = list ?: remember(book?.href, searching) { LazyListState() }) {
             if (selectedServer == null) {
                 itemsIndexed(servers) { _, s -> Action(s.name.ifBlank { s.url }) { server = s } }
 
@@ -230,7 +256,7 @@ fun OpdsBrowserScreen(servers: List<OpdsServer>, repo: OpdsRepository, onBooksCh
                                 BodyText(entry.heading, weight = FontWeight.Bold, size = 16, modifier = Modifier.padding(top = 12.dp))
                             Pressable(onClick = {
                                 if (entry.type == OpdsEntry.Type.NAVIGATION) follow(entry.links.firstOrNull() ?: OpdsLink(entry.href))
-                                else { book = entry; if (entry.selfHref != null) work("Loading details…") { book = repo.publication(selectedServer, entry) } }
+                                else showBook(entry)
                             }, modifier = Modifier.fillMaxWidth()) {
                                 Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                                     LucideIcon(if (entry.type == OpdsEntry.Type.BOOK) "book" else "folder", Modifier.size(22.dp))
