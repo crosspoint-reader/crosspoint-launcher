@@ -42,17 +42,42 @@ class OpdsRepository(private val context: Context) {
     suspend fun currentServers(): List<OpdsServer> =
         parseServers(readRaw())
 
+    private val recent = context.getSharedPreferences("opds-searches", Context.MODE_PRIVATE)
+
+    fun recentSearches(server: OpdsServer): List<Map<String, String>> {
+        val queries = JSONArray(recent.getString(server.id, "[]"))
+        return List(queries.length()) { i ->
+            val fields = queries.getJSONObject(i)
+            fields.keys().asSequence().associateWith { fields.getString(it) }
+        }
+    }
+
+    fun rememberSearch(server: OpdsServer, fields: Map<String, String>) {
+        val queries = (listOf(fields) + recentSearches(server)).distinct().take(5)
+        recent.edit().putString(server.id, JSONArray(queries.map { JSONObject(it) }).toString()).apply()
+    }
+
+    fun clearSearches(server: OpdsServer) {
+        recent.edit().remove(server.id).apply()
+    }
+
     suspend fun upsert(server: OpdsServer) {
         val url = URL(server.url)
         require(url.protocol in listOf("http", "https") && url.host.isNotBlank() && url.userInfo == null) { "Enter an HTTP or HTTPS catalog URL" }
         val list = currentServers().toMutableList()
         val idx = list.indexOfFirst { it.id == server.id }
-        if (idx >= 0) { if (list[idx] != server) http.clear(list[idx]); list[idx] = server } else list.add(server)
+        if (idx >= 0) {
+            if (list[idx] != server) {
+                http.clear(list[idx])
+                clearSearches(list[idx])
+            }
+            list[idx] = server
+        } else list.add(server)
         save(list)
     }
 
     suspend fun delete(id: String) {
-        currentServers().firstOrNull { it.id == id }?.let { http.clear(it) }
+        currentServers().firstOrNull { it.id == id }?.let { http.clear(it); clearSearches(it) }
         save(currentServers().filter { it.id != id })
     }
 

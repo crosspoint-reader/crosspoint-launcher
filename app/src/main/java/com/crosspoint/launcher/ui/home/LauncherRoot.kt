@@ -265,7 +265,14 @@ fun LauncherRoot(
                 onDelete = { vm.deleteOpdsServer(it) },
                 onBack = { screen = Screen.SETTINGS }
             )
-            Screen.OPDS -> OpdsBrowserScreen(
+            Screen.OPDS -> if (opdsServers.isEmpty()) {
+                OpdsServersScreen(
+                    servers = emptyList(),
+                    onSave = { vm.upsertOpdsServer(it) },
+                    onDelete = { },
+                    onBack = { screen = Screen.HOME }
+                )
+            } else OpdsBrowserScreen(
                 servers = opdsServers,
                 repo = vm.opdsRepo,
                 onBooksChanged = { vm.refreshBooks() },

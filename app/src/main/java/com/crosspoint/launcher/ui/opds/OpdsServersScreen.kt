@@ -2,8 +2,6 @@ package com.crosspoint.launcher.ui.opds
 
 import com.crosspoint.launcher.ui.components.ScrollList
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,10 +18,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -34,6 +30,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.crosspoint.launcher.model.OpdsServer
@@ -65,7 +63,6 @@ fun OpdsServersScreen(
         return
     }
 
-    val colors = CrossPointTheme.colors
     val m = CrossPointTheme.metrics
     val topPad = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     Column(Modifier.fillMaxSize().padding(top = topPad)) {
@@ -75,9 +72,6 @@ fun OpdsServersScreen(
             Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = m.contentSidePadding, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            if (servers.isEmpty()) {
-                item { BodyText("Add a catalog to browse and download books.", muted = true, size = 16, maxLines = 2, modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)) }
-            }
             items(servers) { s ->
                 Pressable(onClick = { isNew = false; editing = s }, modifier = Modifier.fillMaxWidth()) {
                     Row(
@@ -88,7 +82,7 @@ fun OpdsServersScreen(
                         Spacer(Modifier.width(14.dp))
                         Column(Modifier.weight(1f)) {
                             BodyText(s.name.ifBlank { s.url }, weight = FontWeight.SemiBold, size = 16)
-                            BodyText(s.url, muted = true, size = 12)
+                            if (s.name.isNotBlank() && s.name != s.url) BodyText(s.url, muted = true, size = 12)
                         }
                         LucideIcon("chevron_right", Modifier.size(20.dp))
                     }
@@ -124,7 +118,6 @@ private fun OpdsServerEditor(
     onDelete: (String) -> Unit,
     onBack: () -> Unit
 ) {
-    val colors = CrossPointTheme.colors
     val m = CrossPointTheme.metrics
     val topPad = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     var name by remember { mutableStateOf(server.name) }
@@ -141,7 +134,7 @@ private fun OpdsServerEditor(
                     require(parsed.protocol in listOf("http", "https") && parsed.host.isNotBlank() && parsed.userInfo == null) { "Enter an HTTP or HTTPS catalog URL" }
                 }
                 if (valid.isSuccess) onSave(server.copy(name = name.trim(), url = url.trim(), username = username.trim(), password = password))
-                else error = valid.exceptionOrNull()?.message ?: "Invalid catalog URL"
+                else error = valid.exceptionOrNull()?.message ?: "Enter an HTTP or HTTPS catalog URL"
             }) {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.height(48.dp).padding(horizontal = 8.dp)) {
                     LucideIcon("check", Modifier.size(22.dp))
@@ -155,7 +148,6 @@ private fun OpdsServerEditor(
             Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = m.contentSidePadding, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            item { BodyText("OPDS 1 / 2 · Sign in when prompted", muted = true, size = 14) }
             error?.let { item { BodyText(it, size = 14, maxLines = 3) } }
             item { Field("Server Name", name, { name = it }, hint = "My Library") }
             item { Field("Server URL", url, { url = it }, hint = "https://example.com/opds") }
@@ -199,6 +191,7 @@ private fun Field(
                 value = value,
                 onValueChange = onChange,
                 singleLine = true,
+                visualTransformation = if (isPassword) PasswordVisualTransformation() else VisualTransformation.None,
                 textStyle = TextStyle(color = colors.onBackground, fontSize = 16.sp),
                 cursorBrush = SolidColor(colors.onBackground),
                 keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = if (isPassword) androidx.compose.ui.text.input.KeyboardType.Password else androidx.compose.ui.text.input.KeyboardType.Text),
