@@ -45,6 +45,12 @@ import com.crosspoint.launcher.ui.icons.LucideIcon
 import com.crosspoint.launcher.ui.theme.CrossPointTheme
 import kotlinx.coroutines.*
 
+private fun searchFields(template: String): List<String> =
+    Regex("\\{([^}]+)\\}").findAll(template).flatMap {
+        it.groupValues[1].trimStart('?', '&', '+', '#', '/', '.', ';').split(',').asSequence()
+    }.map { it.removeSuffix("?").removeSuffix("*").substringBefore(':') }
+        .filter { it !in listOf("count", "startIndex", "startPage", "language", "inputEncoding", "outputEncoding") }.toList().distinct().ifEmpty { listOf("searchTerms") }
+
 private data class Page(val path: String, val search: String?)
 
 @Composable
@@ -139,8 +145,16 @@ fun OpdsBrowserScreen(servers: List<OpdsServer>, repo: OpdsRepository, onBooksCh
     BackHandler { back() }
 
     Column(Modifier.fillMaxSize().imePadding().padding(top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding())) {
-        ScreenHeader(book?.title ?: feed?.title ?: server?.name ?: "OPDS Browser", { back() }) {
-            if (history.lastOrNull()?.search != null && book == null) HeaderIconButton("search", onClick = { searching = !searching })
+        ScreenHeader(if (searching) "Search catalog" else book?.title ?: feed?.title ?: server?.name ?: "OPDS Browser", { back() }) {
+            if (history.lastOrNull()?.search != null && book == null && !searching && busyMessage == null && failureMessage == null) {
+                Pressable(onClick = { searching = true }) {
+                    Row(Modifier.height(48.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        LucideIcon("search", Modifier.size(20.dp))
+                        Spacer(Modifier.width(6.dp))
+                        BodyText("Search", size = 16)
+                    }
+                }
+            }
         }
         if (busyMessage != null) {
             Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
@@ -164,15 +178,12 @@ fun OpdsBrowserScreen(servers: List<OpdsServer>, repo: OpdsRepository, onBooksCh
                             .putExtra("id", auth.server.id).putExtra("name", auth.server.name).putExtra("server", auth.server.url)
                             .putExtra("username", auth.server.username).putExtra("password", auth.server.password)
                             .putExtra("resource", auth.resource).putExtra("documentUrl", auth.documentUrl).putExtra("document", auth.document.toString()))
-                    } else Action("Retry") { retry?.invoke() }
-                    Action("Back") { back() }
+                    } else Action("Retry", "rotate_cw") { retry?.invoke() }
+                    Action("Back", "chevron_left") { back() }
                 }
             } else if (searching) {
                 val template = history.lastOrNull()?.search.orEmpty()
-                val fields = Regex("\\{([^}]+)\\}").findAll(template).flatMap {
-                    it.groupValues[1].trimStart('?', '&', '+', '#', '/', '.', ';').split(',').asSequence()
-                }.map { it.removeSuffix("?").removeSuffix("*").substringBefore(':') }
-                    .filter { it !in listOf("count", "startIndex", "startPage", "language", "inputEncoding", "outputEncoding") }.toList().distinct().ifEmpty { listOf("searchTerms") }
+                val fields = searchFields(template)
                 fun submit() {
                     val page = history.lastOrNull() ?: return
                     val values = searchValues.filterKeys { it in fields }.mapValues { it.value.trim() }.filterValues { it.isNotEmpty() }
@@ -181,6 +192,7 @@ fun OpdsBrowserScreen(servers: List<OpdsServer>, repo: OpdsRepository, onBooksCh
                         val terms = values["query"] ?: values["q"] ?: values["searchTerms"].orEmpty()
                         val path = repo.resolveSearchPath(selectedServer, page.path, template, terms, values)
                         val result = repo.fetchFeed(selectedServer, path)
+                        repo.rememberSearch(selectedServer, values)
                         history.add(Page(result.url, result.searchTemplate ?: template))
                         feed = result
                         searching = false
@@ -188,21 +200,54 @@ fun OpdsBrowserScreen(servers: List<OpdsServer>, repo: OpdsRepository, onBooksCh
                 }
                 fields.forEachIndexed { index, field -> item {
                     val focus = remember { FocusRequester() }
-                    val label = if (field in listOf("q", "query", "searchTerms")) "Search terms" else field.replaceFirstChar(Char::uppercase)
-                    BodyText(label, size = 14)
-                    BasicTextField(
-                        searchValues[field].orEmpty(), { searchValues[field] = it }, singleLine = true,
-                        textStyle = TextStyle(color = colors.onBackground, fontSize = 18.sp),
-                        cursorBrush = SolidColor(colors.onBackground),
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                        keyboardActions = KeyboardActions(onSearch = { submit() }),
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)
-                            .border(1.5.dp, colors.divider).padding(12.dp)
-                            .focusRequester(focus).semantics { contentDescription = label }
-                    )
+                    val general = field in listOf("q", "query", "searchTerms")
+                    val label = if (general) "Search terms" else field.replaceFirstChar(Char::uppercase)
+                    if (!general || fields.size > 1) BodyText(label, size = 14)
+                    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp).border(1.5.dp, colors.divider),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        BasicTextField(
+                            searchValues[field].orEmpty(), { searchValues[field] = it }, singleLine = true,
+                            textStyle = TextStyle(color = colors.onBackground, fontSize = 18.sp),
+                            cursorBrush = SolidColor(colors.onBackground),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                            keyboardActions = KeyboardActions(onSearch = { submit() }),
+                            modifier = Modifier.weight(1f).padding(12.dp)
+                                .focusRequester(focus).semantics { contentDescription = label }
+                        )
+                        if (!searchValues[field].isNullOrEmpty()) {
+                            HeaderIconButton("x", { searchValues.remove(field); focus.requestFocus() },
+                                Modifier.semantics { contentDescription = "Clear $label" }, iconSize = 20.dp)
+                        }
+                        if (fields.size == 1) {
+                            Box(Modifier.width(1.dp).height(32.dp).background(colors.divider))
+                            HeaderIconButton("search", ::submit, Modifier.semantics { contentDescription = "Search" })
+                        }
+                    }
                     if (index == 0) LaunchedEffect(Unit) { focus.requestFocus() }
                 } }
-                item { Action("Search", ::submit) }
+                if (fields.size > 1) item { PrimaryAction("Search", ::submit) }
+                item {
+                    var recent by remember(selectedServer, template) {
+                        mutableStateOf(repo.recentSearches(selectedServer).filter { fields.containsAll(it.keys) })
+                    }
+                    if (recent.isNotEmpty()) Column {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            BodyText("Recent searches", Modifier.weight(1f), weight = FontWeight.Bold, size = 16)
+                            Pressable({ repo.clearSearches(selectedServer); recent = emptyList() }) {
+                                BodyText("Clear history", Modifier.padding(vertical = 15.dp))
+                            }
+                        }
+                        recent.forEach { query ->
+                            val text = if (fields.size == 1) query.values.first()
+                                else query.entries.joinToString { (key, term) -> "$key: $term" }
+                            Action(text) {
+                                searchValues.clear()
+                                searchValues.putAll(query)
+                                submit()
+                            }
+                        }
+                    }
+                }
             } else if (selectedBook != null) {
                 val entry = selectedBook
                 item { BookInfo(entry, selectedServer, repo) }
@@ -212,8 +257,8 @@ fun OpdsBrowserScreen(servers: List<OpdsServer>, repo: OpdsRepository, onBooksCh
                 itemsIndexed(actions) { _, link ->
                     Column {
                         val details = acquisitionDetails(link)
-                        if (details.isNotBlank()) BodyText(details, muted = true, size = 13)
-                        Action(acquisitionLabel(link)) { acquire(entry, link) }
+                        if (details.isNotBlank()) BodyText(details, muted = true, size = 13, maxLines = Int.MAX_VALUE)
+                        PrimaryAction(acquisitionLabel(link)) { acquire(entry, link) }
                     }
                 }
                 itemsIndexed(entry.links.filter { it.acquisition == null && !it.hasRel("self") && !it.hasRel("http://opds-spec.org/image") && !it.hasRel("http://opds-spec.org/image/thumbnail") }) { _, link ->
@@ -255,7 +300,10 @@ fun OpdsBrowserScreen(servers: List<OpdsServer>, repo: OpdsRepository, onBooksCh
                     }
                     current.nextUrl?.let { item { Action("Next page") { load(it, false) } } }
                     current.lastUrl?.let { item { Action("Last page") { load(it, false) } } }
-                    if (current.entries.isEmpty()) item { BodyText("No entries", muted = true, size = 14) }
+                    if (current.entries.isEmpty()) item {
+                        BodyText("No entries", muted = true, size = 14)
+                        if (history.lastOrNull()?.search != null) Action("Search again") { searching = true }
+                    }
                 }
             }
         }
@@ -263,9 +311,23 @@ fun OpdsBrowserScreen(servers: List<OpdsServer>, repo: OpdsRepository, onBooksCh
 }
 
 @Composable
-private fun Action(label: String, onClick: () -> Unit) {
-    Pressable(onClick = onClick, modifier = Modifier.fillMaxWidth()) {
-        BodyText(label, weight = FontWeight.SemiBold, size = 16, modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp))
+private fun PrimaryAction(label: String, onClick: () -> Unit) {
+    val colors = CrossPointTheme.colors
+    Pressable(onClick, Modifier.fillMaxWidth().padding(vertical = 6.dp).border(1.5.dp, colors.onBackground)) {
+        Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(10.dp), contentAlignment = Alignment.Center) {
+            BodyText(label, weight = FontWeight.Bold, size = 16, maxLines = Int.MAX_VALUE)
+        }
+    }
+}
+
+@Composable
+private fun Action(label: String, icon: String = "chevron_right", onClick: () -> Unit) {
+    Pressable(onClick, Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            BodyText(label, Modifier.weight(1f).padding(end = 12.dp), weight = FontWeight.SemiBold, size = 16, maxLines = 2)
+            LucideIcon(icon, Modifier.size(20.dp))
+        }
     }
 }
 
@@ -298,6 +360,8 @@ private fun acquisitionLabel(link: OpdsLink): String {
     val types = (listOf(link.mediaType) + formats(link.properties.optJSONArray("indirectAcquisition")))
         .map { when { it == EPUB_MIME -> "EPUB"; it.contains("lcp") -> "LCP · external reader"; it == "application/pdf" -> "PDF"; else -> "" } }
         .filter { it.isNotBlank() }.distinct()
+    if (types.singleOrNull()?.equals(action, ignoreCase = true) == true) return "Download " + types.single()
+    if (action == "Download" && types.size == 1) return "Download " + types.single()
     return action + if (types.isEmpty()) "" else " · " + types.joinToString(" / ")
 }
 

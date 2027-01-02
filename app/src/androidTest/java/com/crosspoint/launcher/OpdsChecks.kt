@@ -42,6 +42,17 @@ object OpdsChecks {
         val context = object : ContextWrapper(base) { override fun getNoBackupFilesDir() = sandbox }
         val server = OpdsServer("test-opds", "Catalog", "https://opds.test/catalog/index.json", "reader", "secret")
         val repo = OpdsRepository(context)
+        val firstQuery = mapOf("author" to "River", "title" to "Snow")
+        val otherCatalog = server.copy(id = "another-catalog")
+        repo.clearSearches(server)
+        repo.clearSearches(otherCatalog)
+        repo.rememberSearch(server, firstQuery)
+        repo.rememberSearch(server, mapOf("query" to "winter"))
+        repo.rememberSearch(server, firstQuery)
+        check(OpdsRepository(context).recentSearches(server) == listOf(firstQuery, mapOf("query" to "winter")))
+        check(repo.recentSearches(otherCatalog).isEmpty())
+        repo.clearSearches(server)
+        check(repo.recentSearches(server).isEmpty())
         val publication = """{"metadata":{"title":{"en":"A book"},"author":[{"name":"Writer"}],"description":"<p>A story</p>","language":"en"},"images":[{"href":"cover.jpg","type":"image/jpeg","width":180}],"links":[{"rel":["self"],"href":"book.json","type":"application/opds-publication+json"},{"rel":"http://opds-spec.org/acquisition/borrow","href":"borrow","type":"application/opds-publication+json","properties":{"price":{"currency":"USD","value":2.5},"availability":{"state":"available"},"copies":{"available":1,"total":2},"holds":{"total":3,"position":2},"indirectAcquisition":[{"type":"application/epub+zip"}]}},{"rel":"http://opds-spec.org/acquisition/open-access","href":"book.epub","type":"application/epub+zip"}]}"""
         check(runCatching { OpdsJson.document("{\"nested\":" + "[".repeat(65) + "0" + "]".repeat(65) + "}") }.isFailure)
         val catalog = """{"metadata":{"title":"Library","currentPage":2,"itemsPerPage":10,"numberOfItems":21},"links":[{"rel":"next","href":"?page=3"},{"rel":"first","href":"?page=1"},{"rel":"last","href":"?page=3"},{"rel":"search","href":"search{?query,title,author}","templated":true},{"rel":"http://opds-spec.org/shelf","href":"shelf","title":"My shelf"}],"groups":[{"metadata":{"title":"Featured"},"publications":[$publication],"links":[{"rel":"self","href":"featured"}]}],"facets":[{"metadata":{"title":"Language"},"links":[{"rel":["self"],"href":"?lang=en","title":"English","properties":{"numberOfItems":21}}]}]}"""
