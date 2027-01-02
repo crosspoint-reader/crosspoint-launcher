@@ -160,10 +160,36 @@ object OpdsChecks {
         route = { _, _ -> Response(body = epub, type = EPUB_MIME) }
         val testBook = book.copy(title = "OPDS-check-${System.nanoTime()}", author = "")
         val download = book.links.first { it.acquisition == "download" }
+        // An Atom feed can reuse one URL for successive editions.
+        val issues = OpdsXml.parse("""<feed xmlns="http://www.w3.org/2005/Atom">
+            <entry><id>urn:issue:1</id><title>Issue</title><link type="application/epub+zip" href="current.epub"/></entry>
+            <entry><id>urn:issue:2</id><title>Issue</title><link type="application/epub+zip" href="current.epub"/></entry>
+            <entry><title>Issue</title><link type="application/epub+zip" href="current.epub"/></entry>
+        </feed>""".byteInputStream(), server.url).entries
+        check(issues.map { it.id } == listOf("urn:issue:1", "urn:issue:2", ""))
+        val issue = issues.first().copy(title = testBook.title)
+        val savedIssue = repo.acquire(server, issue, issue.links.single()) { _, _ -> }.file!!
+        try {
+            check(repo.downloadedEpub(server, issue, issue.links.single()) == savedIssue)
+            check(repo.downloadedEpub(server, issues[1], issues[1].links.single()) == null)
+        } finally { savedIssue.delete() }
         val first = repo.acquire(server, testBook, download) { _, _ -> }.file!!
         try {
             val second = repo.acquire(server, testBook, download) { _, _ -> }.file!!
-            try { check(first != second && first.readBytes().contentEquals(epub)) } finally { second.delete() }
+            try {
+                check(first != second && first.readBytes().contentEquals(epub))
+                check(OpdsRepository(context).downloadedEpub(server, testBook, download) == second)
+                check(repo.downloadedEpub(server, testBook, download.copy(href = "https://opds.test/other.epub")) == null)
+                check(repo.downloadedEpub(server.copy(id = "other"), testBook, download) == null)
+                for (relation in listOf("sample", "borrow", "buy")) {
+                    val otherAction = download.copy(rels = listOf("http://opds-spec.org/acquisition/$relation"))
+                    check(repo.downloadedEpub(server, testBook, otherAction) == null)
+                }
+                check(repo.downloadedEpub(server, testBook, download.copy(mediaType = "application/pdf")) == null)
+                second.appendText("changed")
+                check(repo.downloadedEpub(server, testBook, download) == null)
+            } finally { second.delete() }
+            check(repo.downloadedEpub(server, testBook, download) == null)
             val before = first.parentFile!!.list()!!.toSet()
             route = { _, _ -> Response(body = "Not a ZIP".toByteArray(), type = EPUB_MIME) }
             check(runCatching { repo.acquire(server, testBook, download) { _, _ -> } }.isFailure)

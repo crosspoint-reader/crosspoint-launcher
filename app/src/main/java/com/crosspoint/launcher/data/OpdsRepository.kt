@@ -24,6 +24,7 @@ import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.security.MessageDigest
 
 /**
  * Stores catalog accounts and streams OPDS 1/2 feeds and acquisitions.
@@ -124,6 +125,26 @@ class OpdsRepository(private val context: Context) {
         OpdsJson.expandSearch(template, searchValues(terms) + fields.filterValues { it.isNotBlank() })
     }
 
+    // A title is not an identity. Remember the actual filename, including any collision suffix.
+    private val downloads = context.getSharedPreferences("opds-downloads", Context.MODE_PRIVATE)
+
+    private fun downloadKey(server: OpdsServer, entry: OpdsEntry, link: OpdsLink): String {
+        val identity = JSONArray(listOf(
+            server.id, server.url, server.username, entry.id, link.href, link.acquisition, link.mediaType
+        )).toString()
+        val digest = MessageDigest.getInstance("SHA-256").digest(identity.toByteArray())
+        return Base64.encodeToString(digest, Base64.NO_WRAP)
+    }
+
+    private fun booksDir() = File(Environment.getExternalStorageDirectory(), "Books")
+
+    suspend fun downloadedEpub(server: OpdsServer, entry: OpdsEntry, link: OpdsLink): File? = withContext(Dispatchers.IO) {
+        val key = downloadKey(server, entry, link)
+        val record = downloads.getString(key, null)?.let(::JSONObject) ?: return@withContext null
+        val file = File(booksDir(), record.getString("name"))
+        file.takeIf { it.isFile && it.length() == record.getLong("size") && it.lastModified() == record.getLong("modified") }
+    }
+
     /** Explicit acquisition: intermediary documents are shown before another action is taken. */
     data class Acquisition(val file: File? = null, val publication: OpdsEntry? = null,
         val externalUrl: String? = null, val mime: String = EPUB_MIME)
@@ -153,7 +174,7 @@ class OpdsRepository(private val context: Context) {
                 }
                 else -> return@withContext Acquisition(externalUrl = conn.url.toString())
             }
-            val dir = File(Environment.getExternalStorageDirectory(), "Books").apply { mkdirs() }
+            val dir = booksDir().apply { mkdirs() }
             val partial = File.createTempFile(".opds-", ".part", dir)
             try {
                 val total = conn.contentLengthLong
@@ -192,6 +213,10 @@ class OpdsRepository(private val context: Context) {
                 while (!target.createNewFile()) { target = File(dir, "$name (${index++}).$extension") }
                 try { check(partial.renameTo(target)) { "Could not save book" } }
                 catch (e: Exception) { target.delete(); throw e }
+                if (extension == "epub" && link.acquisition in listOf("acquisition", "download")) {
+                    val record = JSONObject().put("name", target.name).put("size", target.length()).put("modified", target.lastModified())
+                    downloads.edit().putString(downloadKey(server, entry, link), record.toString()).apply()
+                }
                 Acquisition(file = target, mime = if (extension == "epub") EPUB_MIME else mime)
             } finally { partial.delete() }
         } finally { conn.disconnect() }
@@ -276,6 +301,8 @@ object OpdsXml {
         var lastUrl: String? = null
 
         // entry-local accumulators
+        var entryDepth = 0
+        var entryId = ""
         var inEntry = false
         var title = ""
         var author = ""
@@ -293,7 +320,10 @@ object OpdsXml {
                     "entry" -> {
                         inEntry = true; title = ""; author = ""
                         acquisitionHref = null; navHref = null; thumb = null; description = ""; entryLinks.clear()
+                        entryDepth = parser.depth
+                        entryId = ""
                     }
+                    "id" -> if (inEntry && parser.depth == entryDepth + 1) entryId = readText(parser).trim()
                     "author" -> inAuthor = true
                     "title" -> {
                         val t = readText(parser)
@@ -343,6 +373,7 @@ object OpdsXml {
                             if (href != null && title.isNotBlank()) {
                                 entries.add(
                                     OpdsEntry(
+                                        id = entryId,
                                         type = if (isBook) OpdsEntry.Type.BOOK else OpdsEntry.Type.NAVIGATION,
                                         title = title.trim(),
                                         author = author.trim(),
