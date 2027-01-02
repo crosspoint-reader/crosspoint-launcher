@@ -129,7 +129,9 @@ class OpdsRepository(private val context: Context) {
     private val downloads = context.getSharedPreferences("opds-downloads", Context.MODE_PRIVATE)
 
     private fun downloadKey(server: OpdsServer, entry: OpdsEntry, link: OpdsLink): String {
-        val identity = JSONArray(listOf(server.id, server.url, server.username, entry.id, link.href)).toString()
+        val identity = JSONArray(listOf(
+            server.id, server.url, server.username, entry.id, link.href, link.acquisition, link.mediaType
+        )).toString()
         val digest = MessageDigest.getInstance("SHA-256").digest(identity.toByteArray())
         return Base64.encodeToString(digest, Base64.NO_WRAP)
     }
@@ -299,6 +301,8 @@ object OpdsXml {
         var lastUrl: String? = null
 
         // entry-local accumulators
+        var entryDepth = 0
+        var entryId = ""
         var inEntry = false
         var title = ""
         var author = ""
@@ -316,7 +320,10 @@ object OpdsXml {
                     "entry" -> {
                         inEntry = true; title = ""; author = ""
                         acquisitionHref = null; navHref = null; thumb = null; description = ""; entryLinks.clear()
+                        entryDepth = parser.depth
+                        entryId = ""
                     }
+                    "id" -> if (inEntry && parser.depth == entryDepth + 1) entryId = readText(parser).trim()
                     "author" -> inAuthor = true
                     "title" -> {
                         val t = readText(parser)
@@ -366,6 +373,7 @@ object OpdsXml {
                             if (href != null && title.isNotBlank()) {
                                 entries.add(
                                     OpdsEntry(
+                                        id = entryId,
                                         type = if (isBook) OpdsEntry.Type.BOOK else OpdsEntry.Type.NAVIGATION,
                                         title = title.trim(),
                                         author = author.trim(),
