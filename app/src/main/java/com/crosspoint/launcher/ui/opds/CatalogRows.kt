@@ -3,7 +3,7 @@ package com.crosspoint.launcher.ui.opds
 import android.util.LruCache
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -50,9 +50,30 @@ internal class CatalogCovers(private val repo: OpdsRepository) {
     }
 }
 
+/** Count visual rows before the book, keeping the same anchor when the column count changes. */
+internal fun rowFor(entries: List<OpdsEntry>, columns: Int, anchor: Int): Int {
+    var row = 0
+    var start = 0
+    while (start < entries.size) {
+        val end = endOfGroup(entries, start)
+        if (anchor < end) return row + (anchor - start) / columns
+        row += (end - start + columns - 1) / columns
+        start = end
+    }
+    return row
+}
+
+private fun endOfGroup(entries: List<OpdsEntry>, start: Int): Int {
+    var end = start + 1
+    if (entries[start].type == OpdsEntry.Type.BOOK) {
+        while (end < entries.size && entries[end].type == OpdsEntry.Type.BOOK && entries[end].heading == entries[start].heading) end++
+    }
+    return end
+}
+
 /** Split only consecutive books within a heading. Facets and navigation keep full-width rows. */
 internal fun LazyListScope.catalogRows(
-    entries: List<OpdsEntry>, columns: Int, grid: Boolean,
+    entries: List<OpdsEntry>, columns: Int, layout: CatalogLayout,
     covers: CatalogCovers, server: OpdsServer, select: (OpdsEntry) -> Unit
 ) {
     var start = 0
@@ -61,20 +82,31 @@ internal fun LazyListScope.catalogRows(
         if (first.heading.isNotBlank() && (start == 0 || entries[start - 1].heading != first.heading)) {
             item { BodyText(first.heading, weight = FontWeight.Bold, size = 16, modifier = Modifier.padding(top = 12.dp)) }
         }
-        if (!grid || first.type == OpdsEntry.Type.NAVIGATION) {
-            item { CatalogRow(first) { select(first) } }
+        val index = start
+        if (layout.view == CatalogView.COMPACT || layout.view == CatalogView.DETAILS || first.type == OpdsEntry.Type.NAVIGATION) {
+            item(key = index) {
+                val detailed = layout.view == CatalogView.DETAILS && first.type == OpdsEntry.Type.BOOK
+                CatalogRow(first, detailed, { select(first) }) {
+                    if (detailed) {
+                        BookCover("", "", covers.image(server, first.thumbnailHref),
+                            Modifier.width((layout.size.width / 2).dp).aspectRatio(2f / 3f))
+                    } else LucideIcon(if (first.type == OpdsEntry.Type.BOOK) "book" else "folder", Modifier.size(22.dp))
+                }
+            }
             start++
             continue
         }
-        var end = start + 1
-        while (end < entries.size && entries[end].type == OpdsEntry.Type.BOOK && entries[end].heading == first.heading) end++
-        items(entries.subList(start, end).chunked(columns)) { books ->
+        val end = endOfGroup(entries, start)
+        itemsIndexed(entries.subList(start, end).chunked(columns), key = { row, _ -> index + row * columns }) { _, books ->
             Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 books.forEach { book ->
                     Pressable(onClick = { select(book) }, modifier = Modifier.weight(1f)) {
                         val cover = covers.image(server, book.thumbnailHref)
                         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                            BookCover("", "", cover, Modifier.widthIn(max = 126.dp).fillMaxWidth().aspectRatio(2f / 3f))
+                            val mosaic = layout.view == CatalogView.MOSAIC
+                            BookCover(if (mosaic) book.title else "", if (mosaic) book.author else "", cover,
+                                Modifier.widthIn(max = layout.size.width.dp).fillMaxWidth().aspectRatio(2f / 3f))
+                            if (mosaic) return@Column
                             Spacer(Modifier.height(6.dp))
                             BodyText(book.title, size = 15, weight = FontWeight.SemiBold, maxLines = 2)
                             if (book.author.isNotBlank()) BodyText(book.author, size = 13, muted = true)
@@ -89,14 +121,15 @@ internal fun LazyListScope.catalogRows(
 }
 
 @Composable
-private fun CatalogRow(entry: OpdsEntry, select: () -> Unit) {
+private fun CatalogRow(entry: OpdsEntry, detailed: Boolean, select: () -> Unit, icon: @Composable () -> Unit) {
     Pressable(onClick = select, modifier = Modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            LucideIcon(if (entry.type == OpdsEntry.Type.BOOK) "book" else "folder", Modifier.size(22.dp))
+            icon()
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 BodyText(entry.title, size = 16, maxLines = 2)
                 if (entry.author.isNotBlank()) BodyText(entry.author, muted = true, size = 12)
+                if (detailed && entry.metadata.isNotBlank()) BodyText(entry.metadata, muted = true, size = 12, maxLines = 2)
                 if (entry.detail.isNotBlank()) BodyText(entry.detail, muted = true, size = 12)
             }
             LucideIcon("chevron_right", Modifier.size(20.dp))
