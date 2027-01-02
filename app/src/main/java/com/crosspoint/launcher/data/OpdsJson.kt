@@ -7,6 +7,12 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Locale
 
+internal fun publicationYear(date: String) =
+    Regex("^[1-9][0-9]{3}(?:-|$)").find(date)?.value?.take(4).orEmpty()
+
+internal fun seriesLabel(series: String, position: String): String =
+    if (series.isBlank() || position.isBlank()) series else "$series #${position.removeSuffix(".0")}"
+
 /** OPDS 2 collections and publication documents; all links are resolved at their source. */
 object OpdsJson {
     fun document(source: String): JSONObject {
@@ -75,6 +81,11 @@ object OpdsJson {
                 items.flatMap { item -> links(item.optJSONArray("links"), base).map { it.copy(title = it.title.ifBlank { text(item.opt("name")) }) } }
             }
         val series = metadata.optJSONObject("belongsTo")
+        val firstSeries = series?.optJSONObject("series") ?: series?.optJSONArray("series")?.optJSONObject(0)
+        val seriesName = text(firstSeries ?: series?.opt("series"))
+        val author = metadata.opt("author")
+        val authors = if (author is JSONArray) (0 until author.length()).map { text(author.opt(it)) }
+            else listOf(text(author))
         val seriesLinks = listOf("series", "collection").flatMap { key ->
             val value = series?.opt(key)
             (if (value is JSONArray) objects(value) else listOfNotNull(value as? JSONObject)).flatMap { item ->
@@ -85,10 +96,13 @@ object OpdsJson {
             OpdsEntry.Type.BOOK, text(metadata.opt("title")).ifBlank { "Untitled" }, text(metadata.opt("author")),
             acquisitions.firstOrNull()?.href ?: self ?: base, cover,
             text(metadata.opt("identifier")), heading, description,
-            listOf(text(metadata.opt("publisher")), text(metadata.opt("language")),
+            listOf(seriesLabel(seriesName, firstSeries?.optString("position").orEmpty()),
+                text(metadata.opt("publisher")), publicationYear(metadata.optString("published")),
+                text(metadata.opt("language")),
                 metadata.optInt("numberOfPages").takeIf { it > 0 }?.let { "$it pages" }.orEmpty(),
-                text(series?.opt("series"))).filter { it.isNotBlank() }.joinToString(" · "),
-            acquisitions + links.filter { it.acquisition == null } + contributors + seriesLinks, self
+                text(metadata.opt("subject"))).filter { it.isNotBlank() }.joinToString(" · "),
+            acquisitions + links.filter { it.acquisition == null } + contributors + seriesLinks, self,
+            authors = authors.filter { it.isNotBlank() }.distinct(), series = seriesName
         )
     }
 

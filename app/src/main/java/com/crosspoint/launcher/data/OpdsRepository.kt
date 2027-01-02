@@ -278,7 +278,13 @@ object OpdsXml {
         // entry-local accumulators
         var inEntry = false
         var title = ""
-        var author = ""
+        val authors = linkedSetOf<String>()
+        val subjects = linkedSetOf<String>()
+        var publisher = ""
+        var year = ""
+        var series = ""
+        var position = ""
+        var rating = ""
         var acquisitionHref: String? = null
         var navHref: String? = null
         var thumb: String? = null
@@ -291,7 +297,8 @@ object OpdsXml {
             when (event) {
                 XmlPullParser.START_TAG -> when (parser.name) {
                     "entry" -> {
-                        inEntry = true; title = ""; author = ""
+                        inEntry = true; title = ""; authors.clear(); subjects.clear()
+                        publisher = ""; year = ""; series = ""; position = ""; rating = ""
                         acquisitionHref = null; navHref = null; thumb = null; description = ""; entryLinks.clear()
                     }
                     "author" -> inAuthor = true
@@ -300,7 +307,16 @@ object OpdsXml {
                         if (inEntry) title = t else if (!sawFeedTitle) { feedTitle = t; sawFeedTitle = true }
                     }
                     "summary", "content" -> if (inEntry) description = readText(parser, description = true).take(16384)
-                    "name" -> if (inAuthor && inEntry) author = readText(parser)
+                    "name" -> if (inAuthor && inEntry) readText(parser).trim().takeIf { it.isNotBlank() }?.let(authors::add)
+                    "published" -> if (inEntry) year = publicationYear(readText(parser))
+                    "publisher" -> if (inEntry) publisher = readText(parser).trim()
+                    "category" -> if (inEntry) {
+                        val tag = parser.getAttributeValue(null, "label") ?: parser.getAttributeValue(null, "term")
+                        tag?.trim()?.takeIf { it.isNotBlank() }?.let(subjects::add)
+                    }
+                    "series" -> if (inEntry) series = readText(parser).trim()
+                    "series_index" -> if (inEntry) position = readText(parser).trim()
+                    "rating" -> if (inEntry) rating = readText(parser).trim()
                     "link" -> {
                         val rel = parser.getAttributeValue(null, "rel") ?: ""
                         val type = parser.getAttributeValue(null, "type") ?: ""
@@ -345,7 +361,12 @@ object OpdsXml {
                                     OpdsEntry(
                                         type = if (isBook) OpdsEntry.Type.BOOK else OpdsEntry.Type.NAVIGATION,
                                         title = title.trim(),
-                                        author = author.trim(),
+                                        author = authors.joinToString(), authors = authors.toList(), series = series,
+                                        metadata = listOfNotNull(
+                                            seriesLabel(series, position), publisher, year,
+                                            rating.takeIf { it.isNotBlank() }?.let { "Rating $it" },
+                                            subjects.take(3).joinToString()
+                                        ).filter { it.isNotBlank() }.joinToString(" · "),
                                         href = href,
                                         thumbnailHref = thumb, description = description, links = entryLinks.toList(),
                                         selfHref = entryLinks.firstOrNull { it.hasRel("self") && it.mediaType.contains("atom") }?.href

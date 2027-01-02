@@ -132,6 +132,20 @@ fun OpdsBrowserScreen(servers: List<OpdsServer>, repo: OpdsRepository, onBooksCh
         book = entry
         if (entry.selfHref != null) work("Loading details...") { book = repo.publication(selected, entry) }
     }
+    fun related(term: String, field: String) {
+        val selected = server ?: return
+        val page = history.lastOrNull() ?: return
+        val template = page.search ?: return
+        work("Searching...") {
+            val specific = field in searchFields(template)
+            val path = repo.resolveSearchPath(selected, page.path, template, if (specific) "" else term, mapOf(field to term))
+            val result = repo.fetchFeed(selected, path)
+            page.sourceBook = book
+            history.add(Page(result.url, result.searchTemplate ?: template, term))
+            feed = result
+            book = null
+        }
+    }
     fun acquire(entry: OpdsEntry, link: OpdsLink) {
         val selected = server ?: return
         work("Downloading ${entry.title}…") {
@@ -235,15 +249,34 @@ fun OpdsBrowserScreen(servers: List<OpdsServer>, repo: OpdsRepository, onBooksCh
                     }
                 }
                 itemsIndexed(entry.links.filter { it.acquisition == null && !it.hasRel("self") && !it.hasRel("http://opds-spec.org/image") && !it.hasRel("http://opds-spec.org/image/thumbnail") }) { _, link ->
-                    Action(link.title.ifBlank { link.rels.firstOrNull()?.substringAfterLast('/') ?: "Related catalog" }) { follow(link) }
+                    Action(relatedLabel(link)) { follow(link) }
+                }
+                val page = history.lastOrNull()
+                val fields = page?.search?.let(::searchFields).orEmpty()
+                val general = fields.any { it in listOf("q", "query", "searchTerms") }
+                fun linked(name: String) = entry.links.any { it.acquisition == null && it.title == name }
+                if (general || "author" in fields) {
+                    items(entry.authors.filterNot(::linked)) { author ->
+                        Action("More by $author") { related(author, "author") }
+                    }
+                }
+                if (entry.series.isNotBlank() && !linked(entry.series) && (general || "series" in fields)) {
+                    item { Action("Search series: " + entry.series) { related(entry.series, "series") } }
+                }
+                // Keep the catalog's order. Adjacent titles need not be consecutive volumes.
+                val row = page?.selectedRow
+                if (row != null) {
+                    val (previous, next) = feed?.neighbors(row) ?: (null to null)
+                    if (previous != null) item { Action("Previous: " + previous.title) { showBook(previous) } }
+                    if (next != null) item { Action("Next: " + next.title) { showBook(next) } }
                 }
                 if (actions.isEmpty()) item {
-                    BodyText("No download is offered. Check the catalog links or your shelf.", muted = true, size = 14)
-                    Action("Open publication in browser / compatible app") {
+                    BodyText("Download unavailable", muted = true, size = 14)
+                    Action("Open externally") {
                         try { external(entry.selfHref ?: entry.href) } catch (e: Exception) { error = e.message }
                     }
                 }
-                entry.selfHref?.let { item { Action("Refresh availability") { work("Loading details…") { book = repo.publication(selectedServer, entry) } } } }
+                entry.selfHref?.let { item { Action("Refresh availability", "rotate_cw") { work("Loading details…") { book = repo.publication(selectedServer, entry) } } } }
             } else {
                 val current = feed
                 if (current != null) {
@@ -317,6 +350,17 @@ private fun BookInfo(entry: OpdsEntry, server: OpdsServer, repo: OpdsRepository)
         BodyText(entry.title, weight = FontWeight.Bold, size = 20, maxLines = 2)
         if (entry.author.isNotBlank()) BodyText(entry.author, size = 16, maxLines = 2)
         if (entry.metadata.isNotBlank()) BodyText(entry.metadata, muted = true, size = 14, maxLines = 2)
+    }
+}
+
+private fun relatedLabel(link: OpdsLink): String = link.title.ifBlank {
+    when (link.rels.firstOrNull()?.substringAfterLast('/')) {
+        "author" -> "More by this author"
+        "series" -> "View series"
+        "collection" -> "View collection"
+        "alternate" -> "Open alternate version"
+        "preview" -> "Preview"
+        else -> "Open related link"
     }
 }
 
