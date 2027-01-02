@@ -158,7 +158,9 @@ data class OpdsEntry(
     val metadata: String = "",
     val links: List<OpdsLink> = emptyList(),
     val selfHref: String? = null,
-    val detail: String = ""
+    val detail: String = "",
+    val authors: List<String> = listOf(author).filter { it.isNotBlank() },
+    val series: String = ""
 ) {
     enum class Type { NAVIGATION, BOOK }
 }
@@ -175,4 +177,16 @@ data class OpdsFeed(
     val currentPage: Int = 0,
     val totalPages: Int = 0,
     val url: String = ""
-)
+) {
+    /** Neighbors in catalog order, within the selected group on this page. */
+    fun neighbors(row: OpdsEntry): Pair<OpdsEntry?, OpdsEntry?> {
+        val books = entries.filter { it.type == OpdsEntry.Type.BOOK && it.heading == row.heading }
+        // A reload on Back constructs fresh objects. Only accept an unambiguous match.
+        val selected = books.find { it === row } ?: books.singleOrNull {
+            if (row.id.isNotBlank()) it.id == row.id
+            else it.href == row.href && it.title == row.title && it.author == row.author
+        } ?: return null to null
+        val index = books.indexOfFirst { it === selected }
+        return books.getOrNull(index - 1) to books.getOrNull(index + 1)
+    }
+}

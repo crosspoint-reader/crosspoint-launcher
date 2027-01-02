@@ -278,7 +278,13 @@ object OpdsXml {
         // entry-local accumulators
         var inEntry = false
         var title = ""
-        var author = ""
+        val authors = linkedSetOf<String>()
+        val subjects = linkedSetOf<String>()
+        var publisher = ""
+        var year = ""
+        var series = ""
+        var position = ""
+        var rating = ""
         var acquisitionHref: String? = null
         var navHref: String? = null
         var thumb: String? = null
@@ -291,7 +297,8 @@ object OpdsXml {
             when (event) {
                 XmlPullParser.START_TAG -> when (parser.name) {
                     "entry" -> {
-                        inEntry = true; title = ""; author = ""
+                        inEntry = true; title = ""; authors.clear(); subjects.clear()
+                        publisher = ""; year = ""; series = ""; position = ""; rating = ""
                         acquisitionHref = null; navHref = null; thumb = null; description = ""; entryLinks.clear()
                     }
                     "author" -> inAuthor = true
@@ -299,8 +306,17 @@ object OpdsXml {
                         val t = readText(parser)
                         if (inEntry) title = t else if (!sawFeedTitle) { feedTitle = t; sawFeedTitle = true }
                     }
-                    "summary", "content" -> if (inEntry) description = readText(parser).take(16384)
-                    "name" -> if (inAuthor && inEntry) author = readText(parser)
+                    "summary", "content" -> if (inEntry) description = readText(parser, description = true).take(16384)
+                    "name" -> if (inAuthor && inEntry) readText(parser).trim().takeIf { it.isNotBlank() }?.let(authors::add)
+                    "published" -> if (inEntry) year = publicationYear(readText(parser))
+                    "publisher" -> if (inEntry) publisher = readText(parser).trim()
+                    "category" -> if (inEntry) {
+                        val tag = parser.getAttributeValue(null, "label") ?: parser.getAttributeValue(null, "term")
+                        tag?.trim()?.takeIf { it.isNotBlank() }?.let(subjects::add)
+                    }
+                    "series" -> if (inEntry) series = readText(parser).trim()
+                    "series_index" -> if (inEntry) position = readText(parser).trim()
+                    "rating" -> if (inEntry) rating = readText(parser).trim()
                     "link" -> {
                         val rel = parser.getAttributeValue(null, "rel") ?: ""
                         val type = parser.getAttributeValue(null, "type") ?: ""
@@ -345,7 +361,12 @@ object OpdsXml {
                                     OpdsEntry(
                                         type = if (isBook) OpdsEntry.Type.BOOK else OpdsEntry.Type.NAVIGATION,
                                         title = title.trim(),
-                                        author = author.trim(),
+                                        author = authors.joinToString(), authors = authors.toList(), series = series,
+                                        metadata = listOfNotNull(
+                                            seriesLabel(series, position), publisher, year,
+                                            rating.takeIf { it.isNotBlank() }?.let { "Rating $it" },
+                                            subjects.take(3).joinToString()
+                                        ).filter { it.isNotBlank() }.joinToString(" · "),
                                         href = href,
                                         thumbnailHref = thumb, description = description, links = entryLinks.toList(),
                                         selfHref = entryLinks.firstOrNull { it.hasRel("self") && it.mediaType.contains("atom") }?.href
@@ -362,12 +383,19 @@ object OpdsXml {
         return OpdsFeed(feedTitle, entries, nextUrl, prevUrl, searchTemplate, firstUrl, lastUrl, url = feedUrl)
     }
 
-    private fun readText(parser: XmlPullParser): String {
+    private fun readText(parser: XmlPullParser, description: Boolean = false): String {
         val depth = parser.depth
         val text = StringBuilder()
         while (parser.next() != XmlPullParser.END_DOCUMENT) {
             if (parser.eventType == XmlPullParser.END_TAG && parser.depth == depth) break
             if (parser.eventType == XmlPullParser.TEXT) text.append(parser.text)
+            // Atom XHTML embeds real elements. Preserve their breaks for the HTML renderer.
+            if (description && parser.eventType == XmlPullParser.START_TAG && text.isNotEmpty()) {
+                when (parser.name) {
+                    "br" -> text.append("<br>")
+                    "p", "li" -> text.append("<br><br>")
+                }
+            }
         }
         return text.toString()
     }

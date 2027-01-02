@@ -2,6 +2,7 @@ package com.crosspoint.launcher.ui.opds
 
 import com.crosspoint.launcher.ui.components.ScrollList
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import android.app.Activity
 import android.content.Intent
@@ -14,6 +15,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.border
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -39,7 +41,18 @@ import com.crosspoint.launcher.ui.icons.LucideIcon
 import com.crosspoint.launcher.ui.theme.CrossPointTheme
 import kotlinx.coroutines.*
 
-private data class Page(val path: String, val search: String?)
+private fun searchFields(template: String): List<String> =
+    Regex("\\{([^}]+)\\}").findAll(template).flatMap {
+        it.groupValues[1].trimStart('?', '&', '+', '#', '/', '.', ';').split(',').asSequence()
+    }.map { it.removeSuffix("?").removeSuffix("*").substringBefore(':') }
+        .filter { it !in listOf("count", "startIndex", "startPage", "language", "inputEncoding", "outputEncoding") }.toList().distinct().ifEmpty { listOf("searchTerms") }
+
+private class Page(val path: String, val search: String?, val label: String? = null) {
+    // Publication details can omit the feed heading and use a different download link.
+    var selectedRow: OpdsEntry? = null
+    var sourceBook: OpdsEntry? = null
+    val scroll = LazyListState()
+}
 
 @Composable
 fun OpdsBrowserScreen(servers: List<OpdsServer>, repo: OpdsRepository, onBooksChanged: () -> Unit, onBack: () -> Unit) {
@@ -78,14 +91,21 @@ fun OpdsBrowserScreen(servers: List<OpdsServer>, repo: OpdsRepository, onBooksCh
         require(Uri.parse(href).scheme in listOf("https", "http")) { "Unsupported catalog link" }
         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(href)))
     }
-    fun load(path: String, push: Boolean) {
+    fun load(path: String, push: Boolean, label: String? = null) {
         val selected = server ?: return
         searching = false
         work("Loading…") {
             val result = repo.fetchFeed(selected, path)
-            val page = Page(result.url.ifBlank { path }, result.searchTemplate ?: history.lastOrNull()?.search)
-            if (push || history.isEmpty()) history.add(page) else history[history.lastIndex] = page
-            feed = result; book = null
+            val previous = history.lastOrNull()
+            val page = Page(result.url.ifBlank { path }, result.searchTemplate ?: previous?.search,
+                if (push) label else previous?.label)
+            if (push || previous == null) {
+                previous?.sourceBook = book
+                history.add(page)
+            } else if (page.path != previous.path) history[history.lastIndex] = page
+            feed = result
+            book = history.last().sourceBook
+            history.last().sourceBook = null
         }
     }
     fun back() {
@@ -101,7 +121,30 @@ fun OpdsBrowserScreen(servers: List<OpdsServer>, repo: OpdsRepository, onBooksCh
     fun follow(link: OpdsLink) {
         if (link.mediaType.contains("html")) {
             try { external(link.href) } catch (e: Exception) { error = e.message }
-        } else load(link.href, true)
+        } else {
+            val section = feed?.entries?.find { it.type == OpdsEntry.Type.NAVIGATION && it.href == link.href }
+            load(link.href, true, section?.title ?: link.title.takeIf { it.isNotBlank() })
+        }
+    }
+    fun showBook(entry: OpdsEntry) {
+        val selected = server ?: return
+        history.lastOrNull()?.selectedRow = entry
+        book = entry
+        if (entry.selfHref != null) work("Loading details...") { book = repo.publication(selected, entry) }
+    }
+    fun related(term: String, field: String) {
+        val selected = server ?: return
+        val page = history.lastOrNull() ?: return
+        val template = page.search ?: return
+        work("Searching...") {
+            val specific = field in searchFields(template)
+            val path = repo.resolveSearchPath(selected, page.path, template, if (specific) "" else term, mapOf(field to term))
+            val result = repo.fetchFeed(selected, path)
+            page.sourceBook = book
+            history.add(Page(result.url, result.searchTemplate ?: template, term))
+            feed = result
+            book = null
+        }
     }
     fun acquire(entry: OpdsEntry, link: OpdsLink) {
         val selected = server ?: return
@@ -125,6 +168,7 @@ fun OpdsBrowserScreen(servers: List<OpdsServer>, repo: OpdsRepository, onBooksCh
     }
     val selectedServer = server
     val selectedBook = book
+    val list = if (book == null && !searching && error == null) history.lastOrNull()?.scroll else null
     // Paged rows can recompose after these states change; capture the values for this frame.
     val busyMessage = busy
     val failureMessage = error
@@ -133,8 +177,19 @@ fun OpdsBrowserScreen(servers: List<OpdsServer>, repo: OpdsRepository, onBooksCh
     BackHandler { back() }
 
     Column(Modifier.fillMaxSize().imePadding().padding(top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding())) {
-        ScreenHeader(book?.title ?: feed?.title ?: server?.name ?: "OPDS Browser", { back() }) {
-            if (history.lastOrNull()?.search != null && book == null) HeaderIconButton("search", onClick = { searching = !searching })
+        val currentPage = history.lastOrNull()
+        val group = if (selectedBook != null) currentPage?.selectedRow?.heading?.takeIf { it.isNotBlank() } else null
+        val shelf = group ?: currentPage?.label ?: feed?.title ?: server?.name ?: "OPDS Browser"
+        ScreenHeader(if (searching) "Search catalog" else shelf, { back() }) {
+            if (history.lastOrNull()?.search != null && book == null && !searching && busyMessage == null && failureMessage == null) {
+                Pressable(onClick = { searching = true }) {
+                    Row(Modifier.height(48.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        LucideIcon("search", Modifier.size(20.dp))
+                        Spacer(Modifier.width(6.dp))
+                        BodyText("Search", size = 16)
+                    }
+                }
+            }
         }
         if (busyMessage != null) {
             Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
@@ -145,7 +200,7 @@ fun OpdsBrowserScreen(servers: List<OpdsServer>, repo: OpdsRepository, onBooksCh
                     }
                 }
             }
-        } else ScrollList(Modifier.fillMaxSize(), contentPadding = PaddingValues(metrics.contentSidePadding), verticalArrangement = Arrangement.spacedBy(6.dp), state = remember(feed?.url, book?.href, searching) { androidx.compose.foundation.lazy.LazyListState() }) {
+        } else ScrollList(Modifier.fillMaxSize(), contentPadding = PaddingValues(metrics.contentSidePadding), verticalArrangement = Arrangement.spacedBy(6.dp), state = list ?: remember(book?.href, searching) { LazyListState() }) {
             if (selectedServer == null) {
                 itemsIndexed(servers) { _, s -> Action(s.name.ifBlank { s.url }) { server = s } }
 
@@ -158,15 +213,12 @@ fun OpdsBrowserScreen(servers: List<OpdsServer>, repo: OpdsRepository, onBooksCh
                             .putExtra("id", auth.server.id).putExtra("name", auth.server.name).putExtra("server", auth.server.url)
                             .putExtra("username", auth.server.username).putExtra("password", auth.server.password)
                             .putExtra("resource", auth.resource).putExtra("documentUrl", auth.documentUrl).putExtra("document", auth.document.toString()))
-                    } else Action("Retry") { retry?.invoke() }
-                    Action("Back") { back() }
+                    } else Action("Retry", "rotate_cw") { retry?.invoke() }
+                    Action("Back", "chevron_left") { back() }
                 }
             } else if (searching) {
                 val template = history.lastOrNull()?.search.orEmpty()
-                val fields = Regex("\\{([^}]+)\\}").findAll(template).flatMap {
-                    it.groupValues[1].trimStart('?', '&', '+', '#', '/', '.', ';').split(',').asSequence()
-                }.map { it.removeSuffix("?").removeSuffix("*").substringBefore(':') }
-                    .filter { it !in listOf("count", "startIndex", "startPage", "language", "inputEncoding", "outputEncoding") }.toList().distinct().ifEmpty { listOf("searchTerms") }
+                val fields = searchFields(template)
                 fields.forEach { field -> item {
                     BodyText(if (field in listOf("q", "query", "searchTerms")) "Search catalog" else field.replaceFirstChar(Char::uppercase), size = 14)
                     BasicTextField(searchValues[field].orEmpty(), { searchValues[field] = it }, singleLine = true,
@@ -192,20 +244,39 @@ fun OpdsBrowserScreen(servers: List<OpdsServer>, repo: OpdsRepository, onBooksCh
                 itemsIndexed(actions) { _, link ->
                     Column {
                         val details = acquisitionDetails(link)
-                        if (details.isNotBlank()) BodyText(details, muted = true, size = 13)
-                        Action(acquisitionLabel(link)) { acquire(entry, link) }
+                        if (details.isNotBlank()) BodyText(details, muted = true, size = 13, maxLines = Int.MAX_VALUE)
+                        PrimaryAction(acquisitionLabel(link)) { acquire(entry, link) }
                     }
                 }
                 itemsIndexed(entry.links.filter { it.acquisition == null && !it.hasRel("self") && !it.hasRel("http://opds-spec.org/image") && !it.hasRel("http://opds-spec.org/image/thumbnail") }) { _, link ->
-                    Action(link.title.ifBlank { link.rels.firstOrNull()?.substringAfterLast('/') ?: "Related catalog" }) { follow(link) }
+                    Action(relatedLabel(link)) { follow(link) }
+                }
+                val page = history.lastOrNull()
+                val fields = page?.search?.let(::searchFields).orEmpty()
+                val general = fields.any { it in listOf("q", "query", "searchTerms") }
+                fun linked(name: String) = entry.links.any { it.acquisition == null && it.title == name }
+                if (general || "author" in fields) {
+                    items(entry.authors.filterNot(::linked)) { author ->
+                        Action("More by $author") { related(author, "author") }
+                    }
+                }
+                if (entry.series.isNotBlank() && !linked(entry.series) && (general || "series" in fields)) {
+                    item { Action("Search series: " + entry.series) { related(entry.series, "series") } }
+                }
+                // Keep the catalog's order. Adjacent titles need not be consecutive volumes.
+                val row = page?.selectedRow
+                if (row != null) {
+                    val (previous, next) = feed?.neighbors(row) ?: (null to null)
+                    if (previous != null) item { Action("Previous: " + previous.title) { showBook(previous) } }
+                    if (next != null) item { Action("Next: " + next.title) { showBook(next) } }
                 }
                 if (actions.isEmpty()) item {
-                    BodyText("No download is offered. Check the catalog links or your shelf.", muted = true, size = 14)
-                    Action("Open publication in browser / compatible app") {
+                    BodyText("Download unavailable", muted = true, size = 14)
+                    Action("Open externally") {
                         try { external(entry.selfHref ?: entry.href) } catch (e: Exception) { error = e.message }
                     }
                 }
-                entry.selfHref?.let { item { Action("Refresh availability") { work("Loading details…") { book = repo.publication(selectedServer, entry) } } } }
+                entry.selfHref?.let { item { Action("Refresh availability", "rotate_cw") { work("Loading details…") { book = repo.publication(selectedServer, entry) } } } }
             } else {
                 val current = feed
                 if (current != null) {
@@ -218,7 +289,7 @@ fun OpdsBrowserScreen(servers: List<OpdsServer>, repo: OpdsRepository, onBooksCh
                                 BodyText(entry.heading, weight = FontWeight.Bold, size = 16, modifier = Modifier.padding(top = 12.dp))
                             Pressable(onClick = {
                                 if (entry.type == OpdsEntry.Type.NAVIGATION) follow(entry.links.firstOrNull() ?: OpdsLink(entry.href))
-                                else { book = entry; if (entry.selfHref != null) work("Loading details…") { book = repo.publication(selectedServer, entry) } }
+                                else showBook(entry)
                             }, modifier = Modifier.fillMaxWidth()) {
                                 Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                                     LucideIcon(if (entry.type == OpdsEntry.Type.BOOK) "book" else "folder", Modifier.size(22.dp))
@@ -243,9 +314,23 @@ fun OpdsBrowserScreen(servers: List<OpdsServer>, repo: OpdsRepository, onBooksCh
 }
 
 @Composable
-private fun Action(label: String, onClick: () -> Unit) {
-    Pressable(onClick = onClick, modifier = Modifier.fillMaxWidth()) {
-        BodyText(label, weight = FontWeight.SemiBold, size = 16, modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp))
+private fun PrimaryAction(label: String, onClick: () -> Unit) {
+    val colors = CrossPointTheme.colors
+    Pressable(onClick, Modifier.fillMaxWidth().padding(vertical = 6.dp).border(1.5.dp, colors.onBackground)) {
+        Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(10.dp), contentAlignment = Alignment.Center) {
+            BodyText(label, weight = FontWeight.Bold, size = 16, maxLines = Int.MAX_VALUE)
+        }
+    }
+}
+
+@Composable
+private fun Action(label: String, icon: String = "chevron_right", onClick: () -> Unit) {
+    Pressable(onClick, Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            BodyText(label, Modifier.weight(1f).padding(end = 12.dp), weight = FontWeight.SemiBold, size = 16, maxLines = 2)
+            LucideIcon(icon, Modifier.size(20.dp))
+        }
     }
 }
 
@@ -268,6 +353,17 @@ private fun BookInfo(entry: OpdsEntry, server: OpdsServer, repo: OpdsRepository)
     }
 }
 
+private fun relatedLabel(link: OpdsLink): String = link.title.ifBlank {
+    when (link.rels.firstOrNull()?.substringAfterLast('/')) {
+        "author" -> "More by this author"
+        "series" -> "View series"
+        "collection" -> "View collection"
+        "alternate" -> "Open alternate version"
+        "preview" -> "Preview"
+        else -> "Open related link"
+    }
+}
+
 private fun acquisitionLabel(link: OpdsLink): String {
     val action = link.title.ifBlank { when (link.acquisition) {
         "borrow" -> "Borrow / reserve"; "buy" -> "Buy"; "subscribe" -> "Subscribe"; "preview" -> "Read sample"; else -> "Download"
@@ -278,6 +374,8 @@ private fun acquisitionLabel(link: OpdsLink): String {
     val types = (listOf(link.mediaType) + formats(link.properties.optJSONArray("indirectAcquisition")))
         .map { when { it == EPUB_MIME -> "EPUB"; it.contains("lcp") -> "LCP · external reader"; it == "application/pdf" -> "PDF"; else -> "" } }
         .filter { it.isNotBlank() }.distinct()
+    if (types.singleOrNull()?.equals(action, ignoreCase = true) == true) return "Download " + types.single()
+    if (action == "Download" && types.size == 1) return "Download " + types.single()
     return action + if (types.isEmpty()) "" else " · " + types.joinToString(" / ")
 }
 
