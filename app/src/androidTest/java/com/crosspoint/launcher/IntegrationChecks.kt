@@ -100,7 +100,7 @@ class IntegrationChecks : Instrumentation() {
             val words = "the reader of a book keeps this chapter while other people walked slowly through extraordinary requirements and considered several possibilities about understanding language before returning home".split(" ")
             val random = java.util.Random(7)
             entry("a.xhtml", "<html><body>" + (1..60).joinToString("") {
-                val label = if (it == 1) "<a href='b.xhtml#note'>Paragraph 1</a>" else "Paragraph $it"
+                val label = if (it == 1) "<a href='b.xhtml#note'>Paragraph 1</a> with a footnote<a href='b.xhtml#note'><sup>12</sup></a>" else "Paragraph $it"
                 // The opening paragraph spans several pages so a break can affect the following lines.
                 "<p>$label. ${List(if (it == 1) 480 else 30) { words[random.nextInt(words.size)] }.joinToString(" ")}. The native reader keeps just this chapter in memory, notwithstanding extraordinarily incomprehensible internationalization requirements.</p>"
             } + "</body></html>")
@@ -321,6 +321,10 @@ class IntegrationChecks : Instrumentation() {
             val layout = view.layout
             val ink = android.graphics.Rect()
             view.paint.getTextBounds("gjpqy", 0, 5, ink)
+            // A raised footnote may need more room on its own line, never on the lines that follow.
+            val spans = view.text as android.text.Spanned
+            val note = spans.getSpans(0, spans.length, android.text.style.SuperscriptSpan::class.java).single()
+            val noteLine = layout.getLineForOffset(spans.getSpanStart(note))
             val height = scroll.height - view.paddingTop - view.paddingBottom
             repeat(3) {
                 val top = scroll.scrollY
@@ -333,6 +337,7 @@ class IntegrationChecks : Instrumentation() {
                 val bottom = layout.getLineBaseline(next - 1) + ink.bottom
                 check(bottom <= top + height && bottom <= scroll.scrollY) { "Last line clipped or split across pages" }
                 for (line in first + 1 until next) {
+                    if (line == noteLine) continue
                     check(layout.getLineBaseline(line) - layout.getLineBaseline(line - 1) == Math.round(view.textSize)) {
                         "Spacing changed on line $line"
                     }
