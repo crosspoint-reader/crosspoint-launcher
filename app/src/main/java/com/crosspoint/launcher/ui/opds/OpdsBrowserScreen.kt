@@ -193,10 +193,11 @@ fun OpdsBrowserScreen(servers: List<OpdsServer>, repo: OpdsRepository, onBooksCh
                     Column {
                         val details = acquisitionDetails(link)
                         if (details.isNotBlank()) BodyText(details, muted = true, size = 13)
-                        val saved by produceState<String?>(null, selectedServer, entry, link) {
-                            value = repo.downloadedEpub(selectedServer, entry, link)?.path
+                        var saved by remember(selectedServer, entry, link) { mutableStateOf(false) }
+                        LaunchedEffect(selectedServer, entry, link) {
+                            saved = repo.downloadedEpub(selectedServer, entry, link) != null
                         }
-                        if (saved == null) Action(acquisitionLabel(link)) { acquire(entry, link) }
+                        if (!saved) Action(acquisitionLabel(link)) { acquire(entry, link) }
                         else Action("Read EPUB") {
                             work("Opening book...") {
                                 val file = repo.downloadedEpub(selectedServer, entry, link)
