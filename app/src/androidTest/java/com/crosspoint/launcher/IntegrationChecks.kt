@@ -427,8 +427,8 @@ class IntegrationChecks : Instrumentation() {
         val readAt = System.currentTimeMillis() / 1000 - 86_400
         var progressWrites = 0
         URL.setURLStreamHandlerFactory { protocol ->
-            if (protocol != "https") null else object : URLStreamHandler() {
-                override fun openConnection(url: URL): URLConnection = if (url.host in listOf("opds.test", "opds-cdn.test")) OpdsChecks.connection(url) else if (url.host == "reader-sync.test") ReaderSyncChecks.connection(url) else object : HttpURLConnection(url) {
+            if (protocol != "https" && protocol != "http") null else object : URLStreamHandler() {
+                override fun openConnection(url: URL): URLConnection = if (url.host in listOf("opds.test", "opds-cdn.test", "sso.opds.test")) OpdsChecks.connection(url) else if (url.host == "reader-sync.test") ReaderSyncChecks.connection(url) else object : HttpURLConnection(url) {
                     val output = ByteArrayOutputStream()
                     var body = ByteArray(0)
                     var code = 0
