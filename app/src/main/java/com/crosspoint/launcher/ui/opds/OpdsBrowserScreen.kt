@@ -14,7 +14,13 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.border
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -56,7 +62,7 @@ fun OpdsBrowserScreen(servers: List<OpdsServer>, repo: OpdsRepository, onBooksCh
     var job by remember { mutableStateOf<Job?>(null) }
     var retry by remember { mutableStateOf<(() -> Unit)?>(null) }
     var searching by remember { mutableStateOf(false) }
-    val searchValues = remember { mutableStateMapOf<String, String>() }
+    val searchValues = remember(server, history.lastOrNull()?.search) { mutableStateMapOf<String, String>() }
     var challenge by remember { mutableStateOf<OpdsLoginRequired?>(null) }
     val login = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         if (it.resultCode == Activity.RESULT_OK) { challenge = null; retry?.invoke() }
@@ -167,22 +173,36 @@ fun OpdsBrowserScreen(servers: List<OpdsServer>, repo: OpdsRepository, onBooksCh
                     it.groupValues[1].trimStart('?', '&', '+', '#', '/', '.', ';').split(',').asSequence()
                 }.map { it.removeSuffix("?").removeSuffix("*").substringBefore(':') }
                     .filter { it !in listOf("count", "startIndex", "startPage", "language", "inputEncoding", "outputEncoding") }.toList().distinct().ifEmpty { listOf("searchTerms") }
-                fields.forEach { field -> item {
-                    BodyText(if (field in listOf("q", "query", "searchTerms")) "Search catalog" else field.replaceFirstChar(Char::uppercase), size = 14)
-                    BasicTextField(searchValues[field].orEmpty(), { searchValues[field] = it }, singleLine = true,
-                        textStyle = TextStyle(color = colors.onBackground, fontSize = 18.sp), cursorBrush = SolidColor(colors.onBackground),
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp).semantics { contentDescription = field })
-                } }
-                item { Action("Search") {
-                    val page = history.lastOrNull() ?: return@Action
-                    val values = searchValues.filterValues { it.isNotBlank() }.toMap()
-                    if (values.isNotEmpty()) work("Searching…") {
+                fun submit() {
+                    val page = history.lastOrNull() ?: return
+                    val values = searchValues.filterKeys { it in fields }.mapValues { it.value.trim() }.filterValues { it.isNotEmpty() }
+                    if (values.isEmpty()) return
+                    work("Searching…") {
                         val terms = values["query"] ?: values["q"] ?: values["searchTerms"].orEmpty()
                         val path = repo.resolveSearchPath(selectedServer, page.path, template, terms, values)
                         val result = repo.fetchFeed(selectedServer, path)
-                        history.add(Page(result.url, result.searchTemplate ?: template)); feed = result; book = null; searching = false
+                        history.add(Page(result.url, result.searchTemplate ?: template))
+                        feed = result
+                        searching = false
                     }
+                }
+                fields.forEachIndexed { index, field -> item {
+                    val focus = remember { FocusRequester() }
+                    val label = if (field in listOf("q", "query", "searchTerms")) "Search terms" else field.replaceFirstChar(Char::uppercase)
+                    BodyText(label, size = 14)
+                    BasicTextField(
+                        searchValues[field].orEmpty(), { searchValues[field] = it }, singleLine = true,
+                        textStyle = TextStyle(color = colors.onBackground, fontSize = 18.sp),
+                        cursorBrush = SolidColor(colors.onBackground),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(onSearch = { submit() }),
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)
+                            .border(1.5.dp, colors.divider).padding(12.dp)
+                            .focusRequester(focus).semantics { contentDescription = label }
+                    )
+                    if (index == 0) LaunchedEffect(Unit) { focus.requestFocus() }
                 } }
+                item { Action("Search", ::submit) }
             } else if (selectedBook != null) {
                 val entry = selectedBook
                 item { BookInfo(entry, selectedServer, repo) }
